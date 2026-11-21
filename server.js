@@ -583,6 +583,82 @@ const server = http.createServer((req, res) => {
         return;
     }
 
+    // ROTA DA API: Gerar Entidade e Referência Multibanco + Enviar por E-mail
+    if (pathname === '/api/send-multibanco-payment' && req.method === 'POST') {
+        let bodyRaw = '';
+        req.on('data', (chunk) => (bodyRaw += chunk));
+        req.on('end', async () => {
+            try {
+                const fnRes = await mbHandler.handler({ httpMethod: 'POST', body: bodyRaw });
+                res.writeHead(fnRes.statusCode || 200, { 'Content-Type': 'application/json' });
+                res.end(fnRes.body);
+            } catch (err) {
+                console.error('[MB] Erro:', err);
+                res.writeHead(500, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: err.message || 'Falha no pagamento Multibanco.' }));
+            }
+        });
+        return;
+    }
+
+    // ROTA DA API: Acumular Crítica Negativa para o Resumo Diário
+    if (pathname === '/api/queue-complaint' && req.method === 'POST') {
+        let bodyRaw = '';
+        req.on('data', (chunk) => (bodyRaw += chunk));
+        req.on('end', () => {
+            try {
+                const payload = JSON.parse(bodyRaw || '{}');
+                const queue = readComplaintsQueue();
+                queue.push({
+                    id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                    businessId: payload.businessId || null,
+                    businessName: (payload.businessName || 'Estabelecimento').trim(),
+                    businessEmail: (payload.businessEmail || GMAIL_USER).trim(),
+                    rating: Number(payload.rating) || 1,
+                    comment: (payload.comment || 'Sem comentário.').trim(),
+                    customerContact: payload.customerContact || null,
+                    createdAt: new Date().toISOString()
+                });
+                writeComplaintsQueue(queue);
+                console.log(`[QUEUE] Crítica acumulada para "${payload.businessName}". Total na fila de hoje: ${queue.length}`);
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: true, queuedCount: queue.length, message: 'Crítica acumulada para o resumo diário.' }));
+            } catch (err) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: err.message || 'Erro ao acumular crítica.' }));
+            }
+        });
+        return;
+    }
+
+    // ROTA DA API: Estado da Fila de Críticas Diárias
+    if (pathname === '/api/daily-digest-status' && req.method === 'GET') {
+        const queue = readComplaintsQueue();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ queuedCount: queue.length, items: queue }));
+        return;
+    }
+
+    // ROTA DA API: Disparar Resumo Diário de Críticas Agora
+    if (pathname === '/api/send-daily-digest' && req.method === 'POST') {
+        let bodyRaw = '';
+        req.on('data', (chunk) => (bodyRaw += chunk));
+        req.on('end', async () => {
+            try {
+                const payload = JSON.parse(bodyRaw || '{}');
+                const explicit = Array.isArray(payload.complaints) && payload.complaints.length > 0 ? payload.complaints : null;
+                const result = await dispatchQueuedDailyDigest(explicit);
+                res.writeHead(result.statusCode || 200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify(result));
+            } catch (err) {
+                console.error('[RESUMO DIÁRIO] Erro:', err);
+                res.writeHead(500, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: err.message || 'Falha ao enviar resumo diário.' }));
+            }
+        });
+        return;
+    }
+
     // Servir ficheiros estáticos do GoReview (index.html, js/..., etc.)
     let filePath = path.join(__dirname, pathname === '/' ? 'index.html' : pathname);
 
@@ -602,11 +678,79 @@ const server = http.createServer((req, res) => {
     });
 });
 
+const mbHandler = require('./netlify/functions/send-multibanco-payment');
+const digestHandler = require('./netlify/functions/send-daily-digest');
+
+const QUEUE_FILE = path.join(__dirname, 'daily-complaints-queue.json');
+const DIGEST_HOUR = Number(process.env.DIGEST_HOUR || 22);
+let lastAutoDigestDate = '';
+
+function readComplaintsQueue() {
+    try {
+        if (!fs.existsSync(QUEUE_FILE)) return [];
+        const raw = fs.readFileSync(QUEUE_FILE, 'utf8');
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+        return [];
+    }
+}
+
+function writeComplaintsQueue(list) {
+    try {
+        fs.writeFileSync(QUEUE_FILE, JSON.stringify(list, null, 2), 'utf8');
+    } catch (err) {
+        console.error('[QUEUE] Erro ao gravar fila diária:', err.message);
+    }
+}
+
+async function dispatchQueuedDailyDigest(explicitComplaints = null) {
+    const queue = Array.isArray(explicitComplaints) && explicitComplaints.length > 0
+        ? explicitComplaints
+        : readComplaintsQueue();
+
+    if (queue.length === 0) {
+        return { success: true, sentCount: 0, message: 'Não existem críticas negativas acumuladas na fila.' };
+    }
+
+    const fnRes = await digestHandler.handler({
+        httpMethod: 'POST',
+        body: JSON.stringify({ complaints: queue })
+    });
+
+    const parsed = JSON.parse(fnRes.body || '{}');
+    if (fnRes.statusCode === 200 && parsed.success && !explicitComplaints) {
+        writeComplaintsQueue([]);
+    }
+    return { statusCode: fnRes.statusCode, ...parsed };
+}
+
 server.listen(PORT, () => {
     console.log(`================================================================`);
     console.log(`🚀 Servidor GoReview Ativo em: http://localhost:${PORT}`);
     console.log(`✉️  Motor Gmail SMTP: Ligado a ${GMAIL_USER}`);
     console.log(`📡 Endpoint de Envio: http://localhost:${PORT}/api/send-email`);
+    console.log(`💳 Endpoint Multibanco: http://localhost:${PORT}/api/send-multibanco-payment`);
+    console.log(`📋 Resumo Diário Automático: Ativo às ${String(DIGEST_HOUR).padStart(2, '0')}:00h`);
     console.log(`================================================================`);
+
+    // Verificador automático a cada 60 segundos para envio do resumo ao final do dia
+    setInterval(async () => {
+        const now = new Date();
+        const todayKey = now.toISOString().slice(0, 10);
+        if (now.getHours() === DIGEST_HOUR && lastAutoDigestDate !== todayKey) {
+            const pending = readComplaintsQueue();
+            if (pending.length > 0) {
+                lastAutoDigestDate = todayKey;
+                console.log(`[RESUMO DIÁRIO] A enviar ${pending.length} críticas acumuladas de ${todayKey}...`);
+                try {
+                    const res = await dispatchQueuedDailyDigest();
+                    console.log('[RESUMO DIÁRIO] Concluído:', res.message);
+                } catch (err) {
+                    console.error('[RESUMO DIÁRIO] Falha no envio automático:', err.message);
+                }
+            }
+        }
+    }, 60 * 1000);
 });
 

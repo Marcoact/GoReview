@@ -157,7 +157,30 @@ export class UIManager {
             btnDownloadPlateHd: document.getElementById('btn-download-plate-hd'),
             btnDownloadQrPng: document.getElementById('btn-download-qr-png'),
             btnPrintTableStand: document.getElementById('btn-print-table-stand'),
-            qrCopyFeedback: document.getElementById('qr-copy-feedback')
+            qrCopyFeedback: document.getElementById('qr-copy-feedback'),
+
+            // Resumo Diário de Críticas
+            adminDigestCount: document.getElementById('admin-digest-count'),
+            adminDigestFeedback: document.getElementById('admin-digest-feedback'),
+            btnSendDailyDigestNow: document.getElementById('btn-send-daily-digest-now'),
+
+            // Modal Multibanco
+            multibancoModal: document.getElementById('multibanco-modal'),
+            btnCloseMbModal: document.getElementById('btn-close-mb-modal'),
+            multibancoForm: document.getElementById('multibanco-form'),
+            mbClientName: document.getElementById('mb-client-name'),
+            mbClientMeta: document.getElementById('mb-client-meta'),
+            mbAmountInput: document.getElementById('mb-amount-input'),
+            mbValidityInput: document.getElementById('mb-validity-input'),
+            mbDescriptionInput: document.getElementById('mb-description-input'),
+            mbStatusAlert: document.getElementById('mb-status-alert'),
+            mbResultBox: document.getElementById('mb-result-box'),
+            mbModeBadge: document.getElementById('mb-mode-badge'),
+            mbResEntity: document.getElementById('mb-res-entity'),
+            mbResRef: document.getElementById('mb-res-ref'),
+            mbResAmount: document.getElementById('mb-res-amount'),
+            btnCopyMbDetails: document.getElementById('btn-copy-mb-details'),
+            btnGenerateMbSubmit: document.getElementById('btn-generate-mb-submit')
         };
     }
 
@@ -755,6 +778,14 @@ export class UIManager {
                 'px-2.5 py-1.5 rounded-lg text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/60 transition';
             reportBtn.textContent = '📊 Relatório 3D';
 
+            const mbBtn = document.createElement('button');
+            mbBtn.type = 'button';
+            mbBtn.dataset.companyNif = biz.nif;
+            mbBtn.dataset.mbAction = 'open';
+            mbBtn.className =
+                'px-2.5 py-1.5 rounded-lg text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 transition';
+            mbBtn.textContent = '💳 Cobrar MB';
+
             const editBtn = document.createElement('button');
             editBtn.type = 'button';
             editBtn.dataset.adminEdit = biz.id || '';
@@ -769,7 +800,7 @@ export class UIManager {
                 'px-2.5 py-1.5 rounded-lg text-xs font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200/60 transition';
             deleteBtn.textContent = '🗑️';
 
-            controls.append(statusSelect, openLink, qrBtn, reportBtn, editBtn, deleteBtn);
+            controls.append(statusSelect, openLink, qrBtn, reportBtn, mbBtn, editBtn, deleteBtn);
             row.append(left, controls, this.#createDotsDropdownElement(dropdownKey, biz));
             container.appendChild(row);
         });
@@ -1000,6 +1031,83 @@ export class UIManager {
         if (this.elements.qrModal) {
             this.elements.qrModal.classList.add('hidden');
         }
+    }
+
+    /**
+     * Atualiza o contador de críticas negativas acumuladas para o resumo diário.
+     * @param {number} count
+     */
+    updateDailyDigestBadge(count) {
+        if (!this.elements.adminDigestCount) return;
+        this.elements.adminDigestCount.textContent = count === 1 ? '1 pendente hoje' : `${count} pendentes hoje`;
+    }
+
+    /**
+     * Abre o modal de geração de Entidade e Referência Multibanco.
+     * @param {import('../models/Business.js').Business} business
+     */
+    openMultibancoModal(business) {
+        const el = this.elements;
+        if (!el.multibancoModal) return;
+
+        if (el.mbClientName) el.mbClientName.textContent = business.name;
+        if (el.mbClientMeta) {
+            el.mbClientMeta.textContent = `NIF: ${business.nif} • E-mail: ${business.email || 'Sem e-mail configurado'}`;
+        }
+        if (el.mbAmountInput) el.mbAmountInput.value = '35.00';
+        if (el.mbValidityInput) el.mbValidityInput.value = '5';
+        if (el.mbDescriptionInput) el.mbDescriptionInput.value = 'Subscrição Mensal GoReview';
+        if (el.mbStatusAlert) el.mbStatusAlert.classList.add('hidden');
+        if (el.mbResultBox) el.mbResultBox.classList.add('hidden');
+
+        el.multibancoModal.classList.remove('hidden');
+    }
+
+    /**
+     * Fecha o modal de pagamento Multibanco.
+     */
+    closeMultibancoModal() {
+        if (this.elements.multibancoModal) {
+            this.elements.multibancoModal.classList.add('hidden');
+        }
+    }
+
+    /**
+     * Mostra o resultado da referência Multibanco gerada e enviada por e-mail.
+     * @param {Object} data
+     */
+    showMultibancoResult(data) {
+        const el = this.elements;
+        if (el.mbResEntity) el.mbResEntity.textContent = data.entity || '-';
+        if (el.mbResRef) el.mbResRef.textContent = data.reference || '-';
+        if (el.mbResAmount) el.mbResAmount.textContent = data.amountFormatted || '-';
+
+        if (el.mbModeBadge) {
+            el.mbModeBadge.textContent = data.isSimulated ? 'Modo Demonstração' : 'Ifthenpay Real';
+            el.mbModeBadge.className = data.isSimulated
+                ? 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800'
+                : 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800';
+        }
+        if (el.mbResultBox) el.mbResultBox.classList.remove('hidden');
+
+        if (el.mbStatusAlert) {
+            el.mbStatusAlert.className =
+                'rounded-xl p-3 text-xs font-semibold bg-emerald-50 border border-emerald-200 text-emerald-800';
+            el.mbStatusAlert.textContent = `✅ ${data.message || 'Dados Multibanco enviados para o e-mail do cliente.'}`;
+            el.mbStatusAlert.classList.remove('hidden');
+        }
+    }
+
+    /**
+     * Mostra erro no modal de pagamento Multibanco.
+     * @param {string} msg
+     */
+    setMultibancoError(msg) {
+        const alert = this.elements.mbStatusAlert;
+        if (!alert) return;
+        alert.className = 'rounded-xl p-3 text-xs font-semibold bg-rose-50 border border-rose-200 text-rose-700';
+        alert.textContent = `❌ ${msg}`;
+        alert.classList.remove('hidden');
     }
 
     /**

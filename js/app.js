@@ -57,6 +57,10 @@ export class App {
     #currentReportData = null;
     /** @type {Business|null} */
     #activeQrBusiness = null;
+    /** @type {Business|null} */
+    #activeMbBusiness = null;
+    /** @type {Object|null} */
+    #lastMbResult = null;
 
     /**
      * @param {Object} dependencies - Dependências injetadas.
@@ -322,14 +326,14 @@ export class App {
                     return;
                 }
 
-                // Disparo em tempo real do Alerta Crítico para o Proprietário com atalho WhatsApp
-                this.#emailService.sendComplaintAlert({
+                // Acumular crítica negativa para envio consolidado no Resumo Diário (22:00h)
+                this.#emailService.queueComplaintForDailyDigest({
                     business: this.#currentBusiness,
                     rating: this.#selectedRating,
                     comment: sanitizedComment,
                     customerContact: sanitizedContact || null
-                }).catch((alertErr) => {
-                    Logger.warn('App', 'Erro ao processar disparo de alerta em tempo real:', alertErr);
+                }).catch((queueErr) => {
+                    Logger.warn('App', 'Erro ao acumular crítica para o resumo diário:', queueErr);
                 });
 
                 this.#ui.showView('thankYou');
@@ -615,8 +619,14 @@ export class App {
         this.#adminBusinesses = businesses;
         this.#ui.renderAdminPortal(this.#adminBusinesses, this.#adminFilter, this.#adminSearch);
 
-        const { businesses: activeOnly } = await this.#businessService.getAll({ onlyActive: true });
+        // Derivar ativos em memória (0ms) em vez de repetir consulta à rede
+        const activeOnly = businesses.filter((b) => b.isActive);
         this.#ui.renderDirectoryList(activeOnly);
+
+        // Atualizar contador do resumo diário em segundo plano sem bloquear a abertura do Portal Admin
+        this.#emailService.getPendingDigestCount()
+            .then((pendingCount) => this.#ui.updateDailyDigestBadge(pendingCount))
+            .catch(() => {});
     }
 
     /**
@@ -720,6 +730,18 @@ export class App {
                     return;
                 }
 
+                const mbBtn = e.target.closest('[data-mb-action="open"]');
+                if (mbBtn) {
+                    const nif = mbBtn.getAttribute('data-company-nif');
+                    const target = this.#adminBusinesses.find((b) => b.nif === nif);
+                    if (target) {
+                        this.#activeMbBusiness = target;
+                        this.#lastMbResult = null;
+                        this.#ui.openMultibancoModal(target);
+                    }
+                    return;
+                }
+
                 const editBtn = e.target.closest('[data-admin-edit]');
                 if (editBtn) {
                     const id = editBtn.getAttribute('data-admin-edit');
@@ -749,6 +771,122 @@ export class App {
         if (el.qrModal) {
             el.qrModal.addEventListener('click', (e) => {
                 if (e.target === el.qrModal) this.#ui.closeQrModal();
+            });
+        }
+
+        // Modal Pagamento Multibanco (Entidade e Referência)
+        if (el.btnCloseMbModal) {
+            el.btnCloseMbModal.addEventListener('click', () => this.#ui.closeMultibancoModal());
+        }
+
+        if (el.multibancoModal) {
+            el.multibancoModal.addEventListener('click', (e) => {
+                if (e.target === el.multibancoModal) this.#ui.closeMultibancoModal();
+            });
+        }
+
+        if (el.multibancoForm) {
+            el.multibancoForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                if (!this.#activeMbBusiness) return;
+
+                if (!this.#activeMbBusiness.email) {
+                    this.#ui.setMultibancoError('Este estabelecimento não tem um e-mail configurado. Edite o cliente primeiro.');
+                    return;
+                }
+
+                const amount = Number(el.mbAmountInput?.value || 35);
+                const validityDays = Number(el.mbValidityInput?.value || 5);
+                const description = el.mbDescriptionInput?.value?.trim() || 'Subscrição Mensal GoReview';
+                const submitBtn = el.btnGenerateMbSubmit;
+                const originalHtml = submitBtn ? submitBtn.innerHTML : '';
+
+                try {
+                    if (submitBtn) {
+                        submitBtn.disabled = true;
+                        submitBtn.innerHTML = '<span>⏳</span><span>A gerar referência e enviar e-mail...</span>';
+                    }
+
+                    const res = await this.#emailService.sendMultibancoPayment({
+                        business: this.#activeMbBusiness,
+                        amount,
+                        description,
+                        validityDays
+                    });
+
+                    if (!res.success) {
+                        this.#ui.setMultibancoError(res.error || 'Não foi possível gerar ou enviar a referência Multibanco.');
+                    } else {
+                        this.#lastMbResult = res;
+                        this.#ui.showMultibancoResult(res);
+                    }
+                } catch (err) {
+                    this.#ui.setMultibancoError(err.message || 'Erro inesperado ao processar Multibanco.');
+                } finally {
+                    if (submitBtn) {
+                        submitBtn.disabled = false;
+                        submitBtn.innerHTML = originalHtml;
+                    }
+                }
+            });
+        }
+
+        if (el.btnCopyMbDetails) {
+            el.btnCopyMbDetails.addEventListener('click', async () => {
+                if (!this.#lastMbResult) return;
+                const text =
+                    `Dados de Pagamento Multibanco — ${this.#activeMbBusiness?.name || 'GoReview'}\n` +
+                    `Entidade: ${this.#lastMbResult.entity}\n` +
+                    `Referência: ${this.#lastMbResult.reference}\n` +
+                    `Valor: ${this.#lastMbResult.amountFormatted}\n` +
+                    `Validade: ${this.#lastMbResult.dueDateStr}`;
+                const copied = await this.#emailService.copyToClipboard(text);
+                if (copied) {
+                    const orig = el.btnCopyMbDetails.textContent;
+                    el.btnCopyMbDetails.textContent = 'Copiado! ✓';
+                    setTimeout(() => {
+                        el.btnCopyMbDetails.textContent = orig;
+                    }, 2000);
+                }
+            });
+        }
+
+        // Botão Enviar Resumo Diário de Críticas Agora
+        if (el.btnSendDailyDigestNow) {
+            el.btnSendDailyDigestNow.addEventListener('click', async () => {
+                const btn = el.btnSendDailyDigestNow;
+                const fb = el.adminDigestFeedback;
+                const origHtml = btn.innerHTML;
+
+                try {
+                    btn.disabled = true;
+                    btn.innerHTML = '<span>⏳</span><span>A enviar resumo...</span>';
+                    if (fb) fb.classList.add('hidden');
+
+                    const res = await this.#emailService.sendDailyDigestNow();
+                    if (res.success) {
+                        const pendingCount = await this.#emailService.getPendingDigestCount();
+                        this.#ui.updateDailyDigestBadge(pendingCount);
+                        if (fb) {
+                            fb.className = 'text-[11px] font-semibold mt-1 text-emerald-700';
+                            fb.textContent = `✅ ${res.message}`;
+                            fb.classList.remove('hidden');
+                        }
+                    } else if (fb) {
+                        fb.className = 'text-[11px] font-semibold mt-1 text-rose-700';
+                        fb.textContent = `❌ ${res.error || 'Falha ao enviar resumo diário.'}`;
+                        fb.classList.remove('hidden');
+                    }
+                } catch (err) {
+                    if (fb) {
+                        fb.className = 'text-[11px] font-semibold mt-1 text-rose-700';
+                        fb.textContent = `❌ ${err.message}`;
+                        fb.classList.remove('hidden');
+                    }
+                } finally {
+                    btn.disabled = false;
+                    btn.innerHTML = origHtml;
+                }
             });
         }
 

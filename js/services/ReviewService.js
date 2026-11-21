@@ -16,6 +16,12 @@ export class ReviewService {
     #supabaseClient;
 
     /**
+     * Cache em memória para relatórios (evita esperas repetidas ao alternar meses).
+     * @type {Map<string, { data: Array, ts: number }>}
+     */
+    static #reviewsCache = new Map();
+
+    /**
      * @param {SupabaseClient} [supabaseClientInstance=SupabaseClient.getInstance()] - Instância Singleton do SupabaseClient.
      */
     constructor(supabaseClientInstance = SupabaseClient.getInstance()) {
@@ -80,7 +86,12 @@ export class ReviewService {
         const payload = reviewModel.toDatabase();
         Logger.info('ReviewService', 'A submeter avaliação:', payload);
 
-        if (this.#supabaseClient.isMockMode()) {
+        // Invalidar cache de relatório desta empresa para refletir imediatamente a nova avaliação
+        if (payload.client_id) {
+            ReviewService.#reviewsCache.delete(payload.client_id);
+        }
+
+        if (this.#supabaseClient.isMockMode() || this.#supabaseClient.isTemporarilyOffline()) {
             this.#saveToMockReviews(payload);
             return { success: true, error: null };
         }
@@ -137,7 +148,10 @@ export class ReviewService {
         Logger.info('ReviewService', `A gerar relatório mensal para "${business.name}" (${monthFilter})`);
         let rawReviews = [];
 
-        if (!this.#supabaseClient.isMockMode()) {
+        const cached = ReviewService.#reviewsCache.get(business.id);
+        if (cached && (Date.now() - cached.ts) < 30000) {
+            rawReviews = cached.data;
+        } else if (!this.#supabaseClient.isMockMode() && !this.#supabaseClient.isTemporarilyOffline()) {
             try {
                 const db = this.#supabaseClient.getClient();
                 const queryPromise = db
@@ -146,10 +160,11 @@ export class ReviewService {
                     .eq('client_id', business.id)
                     .order('created_at', { ascending: false });
 
-                const { data, error } = await this.#supabaseClient.executeWithTimeout(queryPromise, 2000);
+                const { data, error } = await this.#supabaseClient.executeWithTimeout(queryPromise, 1200);
 
                 if (!error && Array.isArray(data)) {
                     rawReviews = data;
+                    ReviewService.#reviewsCache.set(business.id, { data, ts: Date.now() });
                 }
             } catch (error) {
                 Logger.warn('ReviewService', 'Falha ou timeout ao obter reviews do Supabase; a usar dados locais.', error);

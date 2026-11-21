@@ -97,8 +97,8 @@ export class BusinessService {
             }
         }
 
-        // 1. Modo Mock direto
-        if (this.#supabaseClient.isMockMode()) {
+        // 1. Modo Mock direto ou Circuit Breaker offline (0ms)
+        if (this.#supabaseClient.isMockMode() || this.#supabaseClient.isTemporarilyOffline()) {
             const res = this.#findInMockByIdentifier(cleanId);
             if (res.business) {
                 BusinessService.#memoryCache.set(cleanId, res.business);
@@ -182,7 +182,7 @@ export class BusinessService {
      * @returns {Promise<{ businesses: Business[], error: string|null }>}
      */
     async getAll({ onlyActive = false } = {}) {
-        if (this.#supabaseClient.isMockMode()) {
+        if (this.#supabaseClient.isMockMode() || this.#supabaseClient.isTemporarilyOffline()) {
             const all = this.#getMockStore();
             const filtered = onlyActive ? all.filter((b) => b.isActive) : all;
             return { businesses: filtered, error: null };

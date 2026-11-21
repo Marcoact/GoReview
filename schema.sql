@@ -44,8 +44,11 @@ CREATE TABLE IF NOT EXISTS public.reviews (
     comment TEXT,
     contact_info TEXT, -- Contacto opcional para o gerente resolver a reclamação (1 a 3 estrelas)
     redirected_to_google BOOLEAN DEFAULT false NOT NULL,
+    digest_sent BOOLEAN DEFAULT false NOT NULL,
     created_at TIMESTAMPTZ DEFAULT now() NOT NULL
 );
+
+ALTER TABLE public.reviews ADD COLUMN IF NOT EXISTS digest_sent BOOLEAN DEFAULT false NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_reviews_client_id ON public.reviews (client_id);
 CREATE INDEX IF NOT EXISTS idx_reviews_created_at ON public.reviews (created_at);

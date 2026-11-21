@@ -18,6 +18,9 @@ export class SupabaseClient {
     /** @type {boolean} */
     #mockMode = false;
 
+    /** @type {number} */
+    #offlineUntil = 0;
+
     /**
      * Construtor privado do Singleton.
      * Inicializa o SDK do Supabase ou ativa o Mock Mode caso não esteja configurado.
@@ -85,24 +88,51 @@ export class SupabaseClient {
     }
 
     /**
-     * Executa uma consulta Supabase com proteção de timeout ultrarrápido (por defeito 2000ms).
-     * Se a rede demorar mais que o limite (ex: Supabase pausado, DNS indisponível ou rede lenta),
-     * a promessa é abortada imediatamente para permitir fallback local instantâneo.
+     * Indica se o Supabase está temporariamente inacessível (Circuit Breaker ativo).
+     * @returns {boolean}
+     */
+    isTemporarilyOffline() {
+        return Date.now() < this.#offlineUntil;
+    }
+
+    /**
+     * Ativa o Circuit Breaker durante 60 segundos após falha de rede/DNS para evitar esperas repetidas.
+     * @param {number} [durationMs=60000]
+     */
+    markTemporarilyOffline(durationMs = 60000) {
+        this.#offlineUntil = Date.now() + durationMs;
+    }
+
+    /**
+     * Executa uma consulta Supabase com proteção de timeout ultrarrápido (por defeito 1200ms)
+     * e Circuit Breaker automático para evitar bloqueios repetidos.
      * @template T
      * @param {Promise<T>} queryPromise - Promessa da consulta Supabase.
-     * @param {number} [timeoutMs=2000] - Tempo limite em milissegundos.
+     * @param {number} [timeoutMs=1200] - Tempo limite em milissegundos.
      * @returns {Promise<T>}
      */
-    async executeWithTimeout(queryPromise, timeoutMs = 2000) {
+    async executeWithTimeout(queryPromise, timeoutMs = 1200) {
+        if (this.isTemporarilyOffline()) {
+            throw new Error('Supabase em cooldown offline (Circuit Breaker). A usar fallback imediato.');
+        }
+
         let timer;
         const timeoutPromise = new Promise((_, reject) => {
             timer = setTimeout(() => {
+                this.markTemporarilyOffline();
                 reject(new Error(`Timeout na ligação ao Supabase após ${timeoutMs}ms. Fallback local acionado.`));
             }, timeoutMs);
         });
 
         try {
-            return await Promise.race([queryPromise, timeoutPromise]);
+            const result = await Promise.race([queryPromise, timeoutPromise]);
+            if (result && result.error && /fetch|network|timeout|enotfound/i.test(result.error.message || '')) {
+                this.markTemporarilyOffline();
+            }
+            return result;
+        } catch (err) {
+            this.markTemporarilyOffline();
+            throw err;
         } finally {
             clearTimeout(timer);
         }

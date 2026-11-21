@@ -94,9 +94,9 @@ export class EmailService {
     }
 
     /**
-     * Resolve dinamicamente o endpoint da API para envio de e-mails ou alertas,
+     * Resolve dinamicamente o endpoint da API para envio de e-mails, pagamentos ou resumos,
      * garantindo suporte transparente em ambiente Localhost (3001/5500) e em Produção (Netlify Cloud Functions).
-     * @param {'send-email'|'send-complaint-alert'} action
+     * @param {'send-email'|'send-complaint-alert'|'send-multibanco-payment'|'queue-complaint'|'daily-digest-status'|'send-daily-digest'} action
      * @returns {string}
      */
     static getApiEndpoint(action) {
@@ -227,6 +227,174 @@ export class EmailService {
             clearTimeout(timeoutId);
             Logger.warn('EmailService', 'Falha ao disparar alerta crítico para o proprietário:', err);
             return { success: false, message: err.message };
+        }
+    }
+
+    /**
+     * Gera Entidade e Referência Multibanco e envia para o e-mail oficial do estabelecimento.
+     * @param {Object} params
+     * @param {import('../models/Business.js').Business} params.business
+     * @param {number} [params.amount=35]
+     * @param {string} [params.description='Subscrição Mensal GoReview']
+     * @param {number} [params.validityDays=5]
+     * @returns {Promise<Object>}
+     */
+    async sendMultibancoPayment({ business, amount = 35, description = 'Subscrição Mensal GoReview', validityDays = 5 }) {
+        const endpoint = EmailService.getApiEndpoint('send-multibanco-payment');
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 12000);
+
+        try {
+            const response = await fetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    businessName: business.name,
+                    businessNif: business.nif,
+                    businessEmail: business.email || '',
+                    amount: Number(amount) || 35,
+                    description,
+                    validityDays
+                }),
+                signal: controller.signal
+            });
+
+            clearTimeout(timeoutId);
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                throw new Error(data.error || `Servidor respondeu com código ${response.status}`);
+            }
+            return data;
+        } catch (err) {
+            clearTimeout(timeoutId);
+            Logger.warn('EmailService', 'Erro ao gerar/enviar pagamento Multibanco:', err);
+            return { success: false, error: err.message };
+        }
+    }
+
+    /**
+     * Acumula uma crítica negativa na fila diária para envio consolidado no final do dia (sem spam por crítica).
+     * @param {Object} params
+     * @param {import('../models/Business.js').Business} params.business
+     * @param {number} params.rating
+     * @param {string} params.comment
+     * @param {string|null} params.customerContact
+     * @returns {Promise<{ success: boolean, queuedCount: number }>}
+     */
+    async queueComplaintForDailyDigest({ business, rating, comment, customerContact }) {
+        const item = {
+            id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            businessId: business.id || null,
+            businessName: business.name,
+            businessEmail: business.email || 'marcoacteodoro@hotmail.com',
+            rating,
+            comment,
+            customerContact: customerContact || null,
+            createdAt: new Date().toISOString()
+        };
+
+        // 1. Guardar na fila local (browser) para contagem imediata e resiliência
+        const localQueue = this.getLocalDigestQueue();
+        localQueue.push(item);
+        this.#saveLocalDigestQueue(localQueue);
+
+        // 2. Enviar para a fila do servidor local (quando em localhost)
+        const isLocal = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+        if (isLocal) {
+            try {
+                const endpoint = EmailService.getApiEndpoint('queue-complaint');
+                const res = await fetch(endpoint, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(item)
+                });
+                if (res.ok) {
+                    const data = await res.json();
+                    return { success: true, queuedCount: data.queuedCount || localQueue.length };
+                }
+            } catch (err) {
+                Logger.warn('EmailService', 'Fila local do servidor indisponível; mantido na fila do browser.', err);
+            }
+        }
+
+        return { success: true, queuedCount: localQueue.length };
+    }
+
+    /**
+     * Obtém a lista de críticas acumuladas localmente para o resumo diário.
+     * @returns {Array<Object>}
+     */
+    getLocalDigestQueue() {
+        try {
+            const key = ENV.STORAGE_KEYS.DAILY_COMPLAINTS_QUEUE || 'goreview_daily_complaints_queue_v1';
+            const raw = localStorage.getItem(key);
+            const parsed = raw ? JSON.parse(raw) : [];
+            return Array.isArray(parsed) ? parsed : [];
+        } catch (_) {
+            return [];
+        }
+    }
+
+    /**
+     * Guarda a lista de críticas acumuladas localmente.
+     * @param {Array<Object>} list
+     */
+    #saveLocalDigestQueue(list) {
+        try {
+            const key = ENV.STORAGE_KEYS.DAILY_COMPLAINTS_QUEUE || 'goreview_daily_complaints_queue_v1';
+            localStorage.setItem(key, JSON.stringify(list));
+        } catch (_) {}
+    }
+
+    /**
+     * Devolve o total de críticas pendentes para o resumo diário (servidor ou local).
+     * @returns {Promise<number>}
+     */
+    async getPendingDigestCount() {
+        const localCount = this.getLocalDigestQueue().length;
+        const isLocal = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+        if (isLocal) {
+            try {
+                const endpoint = EmailService.getApiEndpoint('daily-digest-status');
+                const controller = new AbortController();
+                const tid = setTimeout(() => controller.abort(), 800);
+                const res = await fetch(endpoint, { signal: controller.signal });
+                clearTimeout(tid);
+                if (res.ok) {
+                    const data = await res.json();
+                    return Math.max(localCount, Number(data.queuedCount) || 0);
+                }
+            } catch (_) {}
+        }
+        return localCount;
+    }
+
+    /**
+     * Dispara imediatamente o resumo consolidado com todas as críticas acumuladas até ao momento.
+     * @returns {Promise<Object>}
+     */
+    async sendDailyDigestNow() {
+        const endpoint = EmailService.getApiEndpoint('send-daily-digest');
+        const localQueue = this.getLocalDigestQueue();
+
+        try {
+            const response = await fetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ complaints: localQueue.length > 0 ? localQueue : undefined })
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                throw new Error(data.error || `Servidor respondeu com código ${response.status}`);
+            }
+
+            if (data.success && data.sentCount > 0) {
+                this.#saveLocalDigestQueue([]);
+            }
+            return data;
+        } catch (err) {
+            Logger.warn('EmailService', 'Erro ao enviar resumo diário:', err);
+            return { success: false, error: err.message };
         }
     }
 
