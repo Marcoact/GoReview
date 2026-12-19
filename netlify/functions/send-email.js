@@ -3,10 +3,7 @@
  * Executado na nuvem do Netlify com zero dependências externas.
  */
 
-const tls = require('tls');
-
-const GMAIL_USER = 'reviewgo29@gmail.com';
-const GMAIL_APP_PASS = 'cyqiutwwmnkcozsg';
+const { sendGmailSmtp } = require('./_utils/smtp');
 
 function generateReportPdfBuffer(reportData) {
     const data = reportData || {};
@@ -189,96 +186,6 @@ function generateReportPdfBuffer(reportData) {
     out += 'trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n' + startXref + '\n%%EOF\n';
 
     return Buffer.from(out, 'utf8');
-}
-
-function sendGmailSmtp({ to, subject, body, pdfBase64, pdfFilename }) {
-    return new Promise((resolve, reject) => {
-        const socket = tls.connect({
-            host: 'smtp.gmail.com',
-            port: 465,
-            rejectUnauthorized: false
-        }, () => {});
-
-        socket.setEncoding('utf8');
-        let step = 0;
-        let hasResolved = false;
-
-        socket.on('data', (data) => {
-            const code = parseInt(data.substring(0, 3), 10);
-            if (code >= 400 && !hasResolved) {
-                hasResolved = true;
-                socket.destroy();
-                return reject(new Error('Erro Gmail SMTP: ' + data.trim()));
-            }
-
-            if (step === 0 && code === 220) {
-                socket.write('EHLO localhost\r\n');
-                step = 1;
-            } else if (step === 1 && code === 250) {
-                socket.write('AUTH LOGIN\r\n');
-                step = 2;
-            } else if (step === 2 && code === 334) {
-                socket.write(Buffer.from(GMAIL_USER).toString('base64') + '\r\n');
-                step = 3;
-            } else if (step === 3 && code === 334) {
-                socket.write(Buffer.from(GMAIL_APP_PASS).toString('base64') + '\r\n');
-                step = 4;
-            } else if (step === 4 && code === 235) {
-                socket.write(`MAIL FROM:<${GMAIL_USER}>\r\n`);
-                step = 5;
-            } else if (step === 5 && code === 250) {
-                socket.write(`RCPT TO:<${to}>\r\n`);
-                step = 6;
-            } else if (step === 6 && code === 250) {
-                socket.write('DATA\r\n');
-                step = 7;
-            } else if (step === 7 && code === 354) {
-                const boundary = '----=_GoReviewBoundary_' + Date.now();
-                const messageId = `<${Date.now()}.${Math.random().toString(36).substring(2, 10)}@gmail.com>`;
-                const dateHeader = new Date().toUTCString();
-
-                let message = '';
-                message += `From: "GoReview Reports" <${GMAIL_USER}>\r\n`;
-                message += `To: <${to}>\r\n`;
-                message += `Reply-To: <${GMAIL_USER}>\r\n`;
-                message += `Date: ${dateHeader}\r\n`;
-                message += `Message-ID: ${messageId}\r\n`;
-                message += `X-Mailer: GoReview Cloud Function 1.0\r\n`;
-                message += `Subject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=\r\n`;
-                message += `MIME-Version: 1.0\r\n`;
-                message += `Content-Type: multipart/mixed; boundary="${boundary}"\r\n\r\n`;
-
-                message += `--${boundary}\r\n`;
-                message += `Content-Type: text/plain; charset=utf-8\r\n`;
-                message += `Content-Transfer-Encoding: 8bit\r\n\r\n`;
-                message += body + '\r\n\r\n';
-
-                if (pdfBase64 && pdfFilename) {
-                    message += `--${boundary}\r\n`;
-                    message += `Content-Type: application/pdf; name="${pdfFilename}"\r\n`;
-                    message += `Content-Disposition: attachment; filename="${pdfFilename}"\r\n`;
-                    message += `Content-Transfer-Encoding: base64\r\n\r\n`;
-                    message += pdfBase64 + '\r\n\r\n';
-                }
-
-                message += `--${boundary}--\r\n.\r\n`;
-                socket.write(message);
-                step = 8;
-            } else if (step === 8 && code === 250) {
-                hasResolved = true;
-                resolve({ success: true, message: `E-mail enviado com sucesso a partir de ${GMAIL_USER} para ${to}` });
-                try {
-                    socket.write('QUIT\r\n');
-                    socket.end();
-                } catch (_) {}
-            }
-        });
-
-        socket.on('error', (err) => {
-            if (hasResolved || err.code === 'ECONNRESET') return;
-            reject(err);
-        });
-    });
 }
 
 exports.handler = async (event) => {

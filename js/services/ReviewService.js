@@ -77,6 +77,14 @@ export class ReviewService {
             return { success: false, error: 'A classificação deve ser um valor inteiro entre 1 e 5 estrelas.' };
         }
 
+        // Proteção Anti-Spam (cooldown de 3 minutos por estabelecimento para reclamações privadas)
+        if (!reviewModel.isPositive() && reviewModel.clientId) {
+            const cooldownError = this.#checkSpamCooldown(reviewModel.clientId);
+            if (cooldownError) {
+                return { success: false, error: cooldownError };
+            }
+        }
+
         // Sanitizar inputs de texto contra XSS antes de persistir
         reviewModel.comment = reviewModel.comment ? ValidatorService.sanitizeText(reviewModel.comment, 1000) : null;
         reviewModel.customerContact = reviewModel.customerContact
@@ -89,6 +97,11 @@ export class ReviewService {
         // Invalidar cache de relatório desta empresa para refletir imediatamente a nova avaliação
         if (payload.client_id) {
             ReviewService.#reviewsCache.delete(payload.client_id);
+        }
+
+        // Registar timestamp anti-spam para reclamações privadas
+        if (!reviewModel.isPositive() && payload.client_id) {
+            this.#recordSpamTimestamp(payload.client_id);
         }
 
         if (this.#supabaseClient.isMockMode() || this.#supabaseClient.isTemporarilyOffline()) {
@@ -119,6 +132,37 @@ export class ReviewService {
     }
 
     /**
+     * Verifica se o dispositivo já submeteu uma reclamação para esta empresa nos últimos 3 minutos.
+     * @param {string} clientId
+     * @returns {string|null} Mensagem de erro se bloqueado, ou `null` se permitido.
+     */
+    #checkSpamCooldown(clientId) {
+        try {
+            const key = `goreview_last_complaint_${clientId}`;
+            const lastTs = Number(localStorage.getItem(key) || 0);
+            const cooldownMs = 3 * 60 * 1000;
+            if (lastTs && Date.now() - lastTs < cooldownMs) {
+                const secsLeft = Math.ceil((cooldownMs - (Date.now() - lastTs)) / 1000);
+                const mins = Math.floor(secsLeft / 60);
+                const secs = secsLeft % 60;
+                const waitText = mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+                return `Já registámos a sua mensagem recentemente. Aguarde ${waitText} antes de enviar uma nova reclamação.`;
+            }
+        } catch (_) {}
+        return null;
+    }
+
+    /**
+     * Regista o timestamp da última reclamação enviada para este estabelecimento.
+     * @param {string} clientId
+     */
+    #recordSpamTimestamp(clientId) {
+        try {
+            localStorage.setItem(`goreview_last_complaint_${clientId}`, String(Date.now()));
+        } catch (_) {}
+    }
+
+    /**
      * Guarda um registo de avaliação no armazenamento local (Mock Mode).
      * @param {Object} dbRecord - Registo formatado para a tabela `reviews`.
      * @returns {void}
@@ -141,10 +185,10 @@ export class ReviewService {
     /**
      * Gera o relatório mensal agregado e a query SQL de um estabelecimento.
      * @param {import('../models/Business.js').Business} business - Instância do estabelecimento.
-     * @param {string} [monthFilter='2026-10'] - Filtro de mês (`YYYY-MM`) ou `'all'`.
+     * @param {string} [monthFilter] - Filtro de mês (`YYYY-MM`) ou `'all'`.
      * @returns {Promise<{ report: Object|null, error: string|null }>}
      */
-    async getMonthlyReport(business, monthFilter = '2026-10') {
+    async getMonthlyReport(business, monthFilter = new Date().toISOString().slice(0, 7)) {
         Logger.info('ReviewService', `A gerar relatório mensal para "${business.name}" (${monthFilter})`);
         let rawReviews = [];
 

@@ -5,108 +5,13 @@
  */
 
 const https = require('https');
-const tls = require('tls');
-
-const GMAIL_USER = 'reviewgo29@gmail.com';
-const GMAIL_APP_PASS = 'cyqiutwwmnkcozsg';
+const { GMAIL_USER, sendGmailSmtp } = require('./_utils/smtp');
 
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://oiwfilizuyirpyrjawgy.supabase.co';
 const SUPABASE_KEY =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.SUPABASE_ANON_KEY ||
     'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9pd2ZpbGl6dXlpcnB5cmphd2d5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTMwMzY0MTcsImV4cCI6MjEwODYxMjQxN30.buOW1OnK-gTr-1yJPLbe2cwgbe91dAYh4t-UbDGF4n4';
-
-function sendGmailSmtp({ to, subject, body, htmlBody }) {
-    return new Promise((resolve, reject) => {
-        const socket = tls.connect({
-            host: 'smtp.gmail.com',
-            port: 465,
-            rejectUnauthorized: false
-        }, () => {});
-
-        socket.setEncoding('utf8');
-        let step = 0;
-        let hasResolved = false;
-
-        socket.on('data', (data) => {
-            const code = parseInt(data.substring(0, 3), 10);
-            if (code >= 400 && !hasResolved) {
-                hasResolved = true;
-                socket.destroy();
-                return reject(new Error('Erro Gmail SMTP: ' + data.trim()));
-            }
-
-            if (step === 0 && code === 220) {
-                socket.write('EHLO localhost\r\n');
-                step = 1;
-            } else if (step === 1 && code === 250) {
-                socket.write('AUTH LOGIN\r\n');
-                step = 2;
-            } else if (step === 2 && code === 334) {
-                socket.write(Buffer.from(GMAIL_USER).toString('base64') + '\r\n');
-                step = 3;
-            } else if (step === 3 && code === 334) {
-                socket.write(Buffer.from(GMAIL_APP_PASS).toString('base64') + '\r\n');
-                step = 4;
-            } else if (step === 4 && code === 235) {
-                socket.write(`MAIL FROM:<${GMAIL_USER}>\r\n`);
-                step = 5;
-            } else if (step === 5 && code === 250) {
-                socket.write(`RCPT TO:<${to}>\r\n`);
-                step = 6;
-            } else if (step === 6 && code === 250) {
-                socket.write('DATA\r\n');
-                step = 7;
-            } else if (step === 7 && code === 354) {
-                const altBoundary = '----=_GoReviewDigest_' + Date.now();
-                const messageId = `<${Date.now()}.${Math.random().toString(36).substring(2, 10)}@gmail.com>`;
-                const dateHeader = new Date().toUTCString();
-
-                let message = '';
-                message += `From: "GoReview Resumo Diário" <${GMAIL_USER}>\r\n`;
-                message += `To: <${to}>\r\n`;
-                message += `Subject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=\r\n`;
-                message += `Date: ${dateHeader}\r\n`;
-                message += `Message-ID: ${messageId}\r\n`;
-                message += `MIME-Version: 1.0\r\n`;
-                message += `Content-Type: multipart/alternative; boundary="${altBoundary}"\r\n\r\n`;
-
-                message += `--${altBoundary}\r\n`;
-                message += `Content-Type: text/plain; charset="UTF-8"\r\n`;
-                message += `Content-Transfer-Encoding: base64\r\n\r\n`;
-                message += Buffer.from(body, 'utf-8').toString('base64').replace(/(.{76})/g, '$1\r\n') + `\r\n\r\n`;
-
-                message += `--${altBoundary}\r\n`;
-                message += `Content-Type: text/html; charset="UTF-8"\r\n`;
-                message += `Content-Transfer-Encoding: base64\r\n\r\n`;
-                message += Buffer.from(htmlBody, 'utf-8').toString('base64').replace(/(.{76})/g, '$1\r\n') + `\r\n\r\n`;
-
-                message += `--${altBoundary}--\r\n.\r\n`;
-
-                socket.write(message);
-                step = 8;
-            } else if (step === 8 && code === 250) {
-                hasResolved = true;
-                resolve({ success: true, message: `Resumo diário enviado para ${to}` });
-                try {
-                    socket.write('QUIT\r\n');
-                    socket.end();
-                } catch (_) {}
-            }
-        });
-
-        socket.on('error', (err) => {
-            if (hasResolved || err.code === 'ECONNRESET') return;
-            reject(err);
-        });
-
-        socket.setTimeout(15000, () => {
-            if (!hasResolved) {
-                socket.destroy();
-                reject(new Error('Timeout na ligação SMTP com o Gmail.'));
-            }
-        });
-    });
-}
 
 function buildActionLinks(businessName, customerContact) {
     const contact = String(customerContact || '').trim();

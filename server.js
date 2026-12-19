@@ -6,11 +6,30 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const tls = require('tls');
+
+// Carregar variáveis de ambiente a partir de .env local (se existir)
+(function loadLocalEnv() {
+    const envPath = path.join(__dirname, '.env');
+    if (!fs.existsSync(envPath)) return;
+    try {
+        const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+        lines.forEach((line) => {
+            const trimmed = line.trim();
+            if (!trimmed || trimmed.startsWith('#')) return;
+            const eqIdx = trimmed.indexOf('=');
+            if (eqIdx === -1) return;
+            const key = trimmed.slice(0, eqIdx).trim();
+            const val = trimmed.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, '');
+            if (key && !(key in process.env)) {
+                process.env[key] = val;
+            }
+        });
+    } catch (_) {}
+})();
+
+const { GMAIL_USER, sendGmailSmtp } = require('./netlify/functions/_utils/smtp');
 
 const PORT = process.env.PORT || 3001;
-const GMAIL_USER = 'reviewgo29@gmail.com';
-const GMAIL_APP_PASS = 'cyqiutwwmnkcozsg';
 
 /**
  * Gera um ficheiro PDF 1.4 executivo nativo (sem dependências externas)
@@ -230,127 +249,6 @@ function generateReportPdfBuffer(reportData) {
  * @param {string} [options.pdfFilename] - Nome do ficheiro em anexo
  * @returns {Promise<{ success: boolean, message: string }>}
  */
-function sendGmailSmtp({ to, subject, body, htmlBody, pdfBase64, pdfFilename }) {
-    return new Promise((resolve, reject) => {
-        const socket = tls.connect({
-            host: 'smtp.gmail.com',
-            port: 465,
-            rejectUnauthorized: false
-        }, () => {
-            console.log(`[SMTP] Ligado a smtp.gmail.com:465 para envio para: ${to}`);
-        });
-
-        socket.setEncoding('utf8');
-
-        let step = 0;
-        let hasResolved = false;
-
-        socket.on('data', (data) => {
-            const code = parseInt(data.substring(0, 3), 10);
-            if (code >= 400 && !hasResolved) {
-                hasResolved = true;
-                socket.destroy();
-                return reject(new Error('Erro Gmail SMTP: ' + data.trim()));
-            }
-
-            if (step === 0 && code === 220) {
-                socket.write('EHLO localhost\r\n');
-                step = 1;
-            } else if (step === 1 && code === 250) {
-                socket.write('AUTH LOGIN\r\n');
-                step = 2;
-            } else if (step === 2 && code === 334) {
-                socket.write(Buffer.from(GMAIL_USER).toString('base64') + '\r\n');
-                step = 3;
-            } else if (step === 3 && code === 334) {
-                socket.write(Buffer.from(GMAIL_APP_PASS).toString('base64') + '\r\n');
-                step = 4;
-            } else if (step === 4 && code === 235) {
-                socket.write(`MAIL FROM:<${GMAIL_USER}>\r\n`);
-                step = 5;
-            } else if (step === 5 && code === 250) {
-                socket.write(`RCPT TO:<${to}>\r\n`);
-                step = 6;
-            } else if (step === 6 && code === 250) {
-                socket.write('DATA\r\n');
-                step = 7;
-            } else if (step === 7 && code === 354) {
-                const boundary = '----=_GoReviewBoundary_' + Date.now();
-                const messageId = `<${Date.now()}.${Math.random().toString(36).substring(2, 10)}@gmail.com>`;
-                const dateHeader = new Date().toUTCString();
-
-                let message = '';
-                message += `From: "GoReview Alertas" <${GMAIL_USER}>\r\n`;
-                message += `To: <${to}>\r\n`;
-                message += `Reply-To: <${GMAIL_USER}>\r\n`;
-                message += `Date: ${dateHeader}\r\n`;
-                message += `Message-ID: ${messageId}\r\n`;
-                message += `X-Mailer: GoReview Alert Engine 1.0\r\n`;
-                message += `Subject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=\r\n`;
-                message += `MIME-Version: 1.0\r\n`;
-                message += `Content-Type: multipart/mixed; boundary="${boundary}"\r\n\r\n`;
-
-                // Conteúdo do e-mail: Multipart Alternative se houver HTML, ou Text puro
-                if (htmlBody) {
-                    const altBoundary = '----=_GoReviewAlt_' + Date.now();
-                    message += `--${boundary}\r\n`;
-                    message += `Content-Type: multipart/alternative; boundary="${altBoundary}"\r\n\r\n`;
-
-                    // Versão Plain Text
-                    message += `--${altBoundary}\r\n`;
-                    message += `Content-Type: text/plain; charset=utf-8\r\n`;
-                    message += `Content-Transfer-Encoding: 8bit\r\n\r\n`;
-                    message += body + '\r\n\r\n';
-
-                    // Versão HTML
-                    message += `--${altBoundary}\r\n`;
-                    message += `Content-Type: text/html; charset=utf-8\r\n`;
-                    message += `Content-Transfer-Encoding: 8bit\r\n\r\n`;
-                    message += htmlBody + '\r\n\r\n';
-
-                    message += `--${altBoundary}--\r\n\r\n`;
-                } else {
-                    message += `--${boundary}\r\n`;
-                    message += `Content-Type: text/plain; charset=utf-8\r\n`;
-                    message += `Content-Transfer-Encoding: 8bit\r\n\r\n`;
-                    message += body + '\r\n\r\n';
-                }
-
-                // Anexo PDF opcional
-                if (pdfBase64 && pdfFilename) {
-                    message += `--${boundary}\r\n`;
-                    message += `Content-Type: application/pdf; name="${pdfFilename}"\r\n`;
-                    message += `Content-Disposition: attachment; filename="${pdfFilename}"\r\n`;
-                    message += `Content-Transfer-Encoding: base64\r\n\r\n`;
-                    message += pdfBase64 + '\r\n\r\n';
-                }
-
-                message += `--${boundary}--\r\n.\r\n`;
-
-                socket.write(message);
-                step = 8;
-            } else if (step === 8 && code === 250) {
-                console.log(`[SMTP] E-mail entregue com sucesso à fila de envio do Gmail para ${to}`);
-                hasResolved = true;
-                resolve({ success: true, message: `E-mail enviado com sucesso a partir de ${GMAIL_USER} para ${to}` });
-                try {
-                    socket.write('QUIT\r\n');
-                    socket.end();
-                } catch (_) {}
-            }
-        });
-
-        socket.on('error', (err) => {
-            if (hasResolved || err.code === 'ECONNRESET') {
-                // A mensagem já foi entregue com sucesso à Google antes do encerramento da ligação TLS
-                return;
-            }
-            console.error('[SMTP] Erro de Socket TLS:', err);
-            reject(err);
-        });
-    });
-}
-
 // Mapa de tipos MIME para servir ficheiros estáticos da aplicação
 const MIME_TYPES = {
     '.html': 'text/html; charset=utf-8',
@@ -659,8 +557,21 @@ const server = http.createServer((req, res) => {
         return;
     }
 
-    // Servir ficheiros estáticos do GoReview (index.html, js/..., etc.)
-    let filePath = path.join(__dirname, pathname === '/' ? 'index.html' : pathname);
+    // Servir ficheiros estáticos do GoReview (com bloqueio de ficheiros sensíveis e path traversal)
+    const normalizedPath = path.normalize(pathname === '/' ? '/index.html' : pathname).replace(/^(\.\.[/\\])+/, '');
+    const blockedPattern = /(^|[/\\])(\.env|\.git|server\.js|schema\.sql|package(-lock)?\.json|daily-complaints-queue\.json|netlify[/\\]|node_modules[/\\])/i;
+    if (blockedPattern.test(normalizedPath)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Acesso negado.');
+        return;
+    }
+
+    let filePath = path.join(__dirname, normalizedPath);
+    if (!filePath.startsWith(__dirname)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Acesso negado.');
+        return;
+    }
 
     fs.stat(filePath, (err, stats) => {
         if (err || !stats.isFile()) {

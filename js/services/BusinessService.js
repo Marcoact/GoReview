@@ -92,7 +92,7 @@ export class BusinessService {
         // 0. Cache em memória ultrarrápido (0ms)
         if (BusinessService.#memoryCache.has(cleanId)) {
             const cached = BusinessService.#memoryCache.get(cleanId);
-            if (cached && cached.isActive) {
+            if (cached && cached.isActive && !cached.isBlockedForNonPayment()) {
                 return { business: cached, error: null };
             }
         }
@@ -111,7 +111,7 @@ export class BusinessService {
             const db = this.#supabaseClient.getClient();
             const queryPromise = db
                 .from('clients')
-                .select('id, name, category, nif, slug, email, logo_url, google_review_url, status, trial_ends_at, active, created_at')
+                .select('*')
                 .or(`nif.eq.${cleanId},slug.eq.${cleanId}`)
                 .maybeSingle();
 
@@ -137,6 +137,12 @@ export class BusinessService {
                 return {
                     business: null,
                     error: `O estabelecimento "${business.name}" encontra-se atualmente inativo.`
+                };
+            }
+            if (business.isBlockedForNonPayment()) {
+                return {
+                    business: null,
+                    error: `O serviço do estabelecimento "${business.name}" encontra-se temporariamente suspenso. Por favor, contacte a gerência.`
                 };
             }
 
@@ -171,6 +177,12 @@ export class BusinessService {
         if (!found.isActive || found.status === 'inactive') {
             return { business: null, error: `O estabelecimento "${found.name}" encontra-se atualmente inativo.` };
         }
+        if (found.isBlockedForNonPayment()) {
+            return {
+                business: null,
+                error: `O serviço do estabelecimento "${found.name}" encontra-se temporariamente suspenso. Por favor, contacte a gerência.`
+            };
+        }
 
         return { business: found, error: null };
     }
@@ -192,7 +204,7 @@ export class BusinessService {
             const db = this.#supabaseClient.getClient();
             let query = db
                 .from('clients')
-                .select('id, name, category, nif, slug, email, logo_url, google_review_url, status, trial_ends_at, active, created_at')
+                .select('*')
                 .order('created_at', { ascending: false });
 
             if (onlyActive) {
@@ -218,6 +230,67 @@ export class BusinessService {
             const fallback = this.#getMockStore();
             return { businesses: onlyActive ? fallback.filter((b) => b.isActive) : fallback, error: error.message };
         }
+    }
+
+    /**
+     * Limpa a cache em memória após operações de escrita (criar/editar/eliminar).
+     * @returns {void}
+     */
+    #invalidateCache() {
+        BusinessService.#memoryCache.clear();
+    }
+
+    /**
+     * Cria um estabelecimento no armazenamento local (Mock / Fallback offline).
+     * @param {Business} model
+     * @returns {{ business: Business|null, error: string|null }}
+     */
+    #createInMock(model) {
+        const store = this.#getMockStore();
+        if (store.some((b) => b.nif === model.nif)) {
+            return { business: null, error: `Já existe um estabelecimento com o NIF ${model.nif}.` };
+        }
+        model.id = crypto.randomUUID ? crypto.randomUUID() : `biz-${Date.now()}`;
+        store.unshift(model);
+        this.#saveMockStore(store);
+        this.#invalidateCache();
+        return { business: model, error: null };
+    }
+
+    /**
+     * Atualiza um estabelecimento no armazenamento local (Mock / Fallback offline).
+     * @param {string} id
+     * @param {Object} dbUpdates
+     * @returns {{ business: Business|null, error: string|null }}
+     */
+    #updateInMock(id, dbUpdates) {
+        const store = this.#getMockStore();
+        const idx = store.findIndex((b) => b.id === id);
+        if (idx === -1) return { business: null, error: 'Estabelecimento não encontrado.' };
+
+        const current = store[idx];
+        const updated = Business.fromDatabase({
+            id: current.id,
+            ...current.toDatabase(),
+            ...dbUpdates,
+            created_at: current.createdAt
+        });
+        store[idx] = updated;
+        this.#saveMockStore(store);
+        this.#invalidateCache();
+        return { business: updated, error: null };
+    }
+
+    /**
+     * Elimina um estabelecimento no armazenamento local (Mock / Fallback offline).
+     * @param {string} id
+     * @returns {{ success: boolean, error: string|null }}
+     */
+    #deleteInMock(id) {
+        const store = this.#getMockStore().filter((b) => b.id !== id);
+        this.#saveMockStore(store);
+        this.#invalidateCache();
+        return { success: true, error: null };
     }
 
     /**
@@ -247,37 +320,37 @@ export class BusinessService {
             status: payload.status || 'trial'
         });
 
-        if (this.#supabaseClient.isMockMode()) {
-            const store = this.#getMockStore();
-            if (store.some((b) => b.nif === model.nif)) {
-                return { business: null, error: `Já existe um estabelecimento com o NIF ${model.nif}.` };
-            }
-            model.id = crypto.randomUUID ? crypto.randomUUID() : `biz-${Date.now()}`;
-            store.unshift(model);
-            this.#saveMockStore(store);
-            Logger.info('BusinessService', 'Novo estabelecimento criado em Mock Mode:', model);
-            return { business: model, error: null };
+        if (this.#supabaseClient.isMockMode() || this.#supabaseClient.isTemporarilyOffline()) {
+            Logger.info('BusinessService', 'Novo estabelecimento criado localmente (Mock/Offline):', model);
+            return this.#createInMock(model);
         }
 
         try {
             const db = this.#supabaseClient.getClient();
-            const { data, error } = await db
+            const queryPromise = db
                 .from('clients')
                 .insert([model.toDatabase()])
                 .select()
                 .single();
 
+            const { data, error } = await this.#supabaseClient.executeWithTimeout(queryPromise, 2500);
+
             if (error) {
+                if (/fetch|network|timeout|enotfound/i.test(error.message || '')) {
+                    Logger.warn('BusinessService', 'Falha de rede ao criar cliente; a gravar localmente:', error);
+                    return this.#createInMock(model);
+                }
                 Logger.error('BusinessService', 'Erro ao criar estabelecimento no Supabase:', error);
                 return { business: null, error: error.message || 'Erro ao gravar cliente no Supabase.' };
             }
 
             const created = Business.fromDatabase(data);
+            this.#invalidateCache();
             Logger.info('BusinessService', 'Novo estabelecimento criado no Supabase:', created);
             return { business: created, error: null };
         } catch (error) {
-            Logger.error('BusinessService', 'Exceção ao criar estabelecimento:', error);
-            return { business: null, error: error.message };
+            Logger.warn('BusinessService', 'Exceção/Timeout ao criar estabelecimento; a usar fallback local:', error);
+            return this.#createInMock(model);
         }
     }
 
@@ -313,42 +386,58 @@ export class BusinessService {
                 dbUpdates.trial_ends_at = addDaysIso(30);
             }
         }
+        if (updates.subscriptionEndsAt !== undefined || updates.subscription_ends_at !== undefined) {
+            dbUpdates.subscription_ends_at = updates.subscriptionEndsAt ?? updates.subscription_ends_at;
+        }
+        if (updates.lastPaidAt !== undefined || updates.last_paid_at !== undefined) {
+            dbUpdates.last_paid_at = updates.lastPaidAt ?? updates.last_paid_at;
+        }
 
-        if (this.#supabaseClient.isMockMode()) {
-            const store = this.#getMockStore();
-            const idx = store.findIndex((b) => b.id === id);
-            if (idx === -1) return { business: null, error: 'Estabelecimento não encontrado.' };
-
-            const current = store[idx];
-            const updated = Business.fromDatabase({
-                id: current.id,
-                ...current.toDatabase(),
-                ...dbUpdates,
-                created_at: current.createdAt
-            });
-            store[idx] = updated;
-            this.#saveMockStore(store);
-            return { business: updated, error: null };
+        if (this.#supabaseClient.isMockMode() || this.#supabaseClient.isTemporarilyOffline()) {
+            return this.#updateInMock(id, dbUpdates);
         }
 
         try {
             const db = this.#supabaseClient.getClient();
-            const { data, error } = await db
+            const queryPromise = db
                 .from('clients')
                 .update(dbUpdates)
                 .eq('id', id)
                 .select()
                 .single();
 
+            const { data, error } = await this.#supabaseClient.executeWithTimeout(queryPromise, 2500);
+
             if (error) {
+                if (/fetch|network|timeout|enotfound/i.test(error.message || '')) {
+                    Logger.warn('BusinessService', 'Falha de rede ao atualizar cliente; a gravar localmente:', error);
+                    return this.#updateInMock(id, dbUpdates);
+                }
                 Logger.error('BusinessService', 'Erro ao atualizar estabelecimento no Supabase:', error);
                 return { business: null, error: error.message };
             }
+            this.#invalidateCache();
             return { business: Business.fromDatabase(data), error: null };
         } catch (error) {
-            Logger.error('BusinessService', 'Exceção ao atualizar estabelecimento:', error);
-            return { business: null, error: error.message };
+            Logger.warn('BusinessService', 'Exceção/Timeout ao atualizar estabelecimento; a usar fallback local:', error);
+            return this.#updateInMock(id, dbUpdates);
         }
+    }
+
+    /**
+     * Regista o pagamento mensal (35€) de um estabelecimento, ativando a conta por +30 dias.
+     * @param {string} id - UUID do estabelecimento.
+     * @param {number} [days=30] - Dias de validade a adicionar.
+     * @returns {Promise<{ business: Business|null, error: string|null }>}
+     */
+    async recordMonthlyPayment(id, days = 30) {
+        const nowIso = new Date().toISOString();
+        const nextDueIso = addDaysIso(days);
+        return this.update(id, {
+            status: 'active',
+            lastPaidAt: nowIso,
+            subscriptionEndsAt: nextDueIso
+        });
     }
 
     /**
@@ -357,23 +446,29 @@ export class BusinessService {
      * @returns {Promise<{ success: boolean, error: string|null }>}
      */
     async delete(id) {
-        if (this.#supabaseClient.isMockMode()) {
-            const store = this.#getMockStore().filter((b) => b.id !== id);
-            this.#saveMockStore(store);
-            return { success: true, error: null };
+        if (this.#supabaseClient.isMockMode() || this.#supabaseClient.isTemporarilyOffline()) {
+            return this.#deleteInMock(id);
         }
 
         try {
             const db = this.#supabaseClient.getClient();
-            const { error } = await db.from('clients').delete().eq('id', id);
+            const { error } = await this.#supabaseClient.executeWithTimeout(
+                db.from('clients').delete().eq('id', id),
+                2500
+            );
             if (error) {
+                if (/fetch|network|timeout|enotfound/i.test(error.message || '')) {
+                    Logger.warn('BusinessService', 'Falha de rede ao eliminar cliente; a eliminar localmente:', error);
+                    return this.#deleteInMock(id);
+                }
                 Logger.error('BusinessService', 'Erro ao eliminar estabelecimento:', error);
                 return { success: false, error: error.message };
             }
+            this.#invalidateCache();
             return { success: true, error: null };
         } catch (error) {
-            Logger.error('BusinessService', 'Exceção ao eliminar estabelecimento:', error);
-            return { success: false, error: error.message };
+            Logger.warn('BusinessService', 'Exceção/Timeout ao eliminar estabelecimento; a usar fallback local:', error);
+            return this.#deleteInMock(id);
         }
     }
 }

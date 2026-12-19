@@ -23,8 +23,10 @@ CREATE TABLE IF NOT EXISTS public.clients (
     created_at TIMESTAMPTZ DEFAULT now() NOT NULL
 );
 
--- Garantir migração de coluna email se a tabela já existir
+-- Garantir migração de colunas de e-mail e subscrição mensal (35€/mês + 5 dias de tolerância)
 ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS email VARCHAR(255);
+ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS subscription_ends_at TIMESTAMPTZ;
+ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS last_paid_at TIMESTAMPTZ;
 
 -- Atualizar o Café Central Lisboa com o e-mail oficial para envio de relatórios mensais
 UPDATE public.clients
@@ -52,6 +54,7 @@ ALTER TABLE public.reviews ADD COLUMN IF NOT EXISTS digest_sent BOOLEAN DEFAULT 
 
 CREATE INDEX IF NOT EXISTS idx_reviews_client_id ON public.reviews (client_id);
 CREATE INDEX IF NOT EXISTS idx_reviews_created_at ON public.reviews (created_at);
+CREATE INDEX IF NOT EXISTS idx_reviews_pending_digest ON public.reviews (digest_sent) WHERE digest_sent = false AND rating <= 3;
 
 -- ============================================================================
 -- 3. VIEW SQL PARA RELATÓRIO MENSAL POR EMPRESA
@@ -119,6 +122,13 @@ CREATE POLICY "Permitir leitura de avaliações para relatórios"
     FOR SELECT
     TO anon, authenticated
     USING (true);
+
+CREATE POLICY "Permitir marcar resumo diário como enviado"
+    ON public.reviews
+    FOR UPDATE
+    TO anon, authenticated
+    USING (true)
+    WITH CHECK (true);
 
 -- ============================================================================
 -- Empresas de Teste (Pesquisáveis por NIF ou Slug)

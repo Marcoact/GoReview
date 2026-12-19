@@ -32,7 +32,8 @@ export const ENV = Object.freeze({
         CLIENTS: 'goreview_mock_clients_v7',
         REVIEWS: 'goreview_mock_reviews_v3',
         ADMIN_SESSION: 'goreview_admin_session_v1',
-        ADMIN_LOCKOUT: 'goreview_admin_lockout_v1'
+        ADMIN_LOCKOUT: 'goreview_admin_lockout_v1',
+        DAILY_COMPLAINTS_QUEUE: 'goreview_daily_complaints_queue_v1'
     })
 });
 

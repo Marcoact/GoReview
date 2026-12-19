@@ -34,6 +34,8 @@ export class Business {
         googleReviewUrl,
         status = 'trial',
         trialEndsAt = null,
+        subscriptionEndsAt = null,
+        lastPaidAt = null,
         isActive = true,
         createdAt = null
     }) {
@@ -59,6 +61,10 @@ export class Business {
         this.status = resolvedStatus;
         /** @type {string|null} */
         this.trialEndsAt = resolvedStatus === 'trial' ? (trialEndsAt || addDaysIso(30)) : null;
+        /** @type {string|null} */
+        this.subscriptionEndsAt = subscriptionEndsAt || null;
+        /** @type {string|null} */
+        this.lastPaidAt = lastPaidAt || null;
         /** @type {boolean} */
         this.isActive = resolvedStatus !== 'inactive' && Boolean(isActive);
         /** @type {string} */
@@ -87,6 +93,8 @@ export class Business {
             googleReviewUrl: row.google_review_url ?? row.googleReviewUrl ?? '',
             status: resolvedStatus,
             trialEndsAt: row.trial_ends_at ?? row.trialEndsAt ?? null,
+            subscriptionEndsAt: row.subscription_ends_at ?? row.subscriptionEndsAt ?? null,
+            lastPaidAt: row.last_paid_at ?? row.lastPaidAt ?? null,
             isActive: resolvedStatus !== 'inactive' && row.active !== false,
             createdAt: row.created_at ?? row.createdAt ?? null
         });
@@ -97,7 +105,7 @@ export class Business {
      * @returns {Object}
      */
     toDatabase() {
-        return {
+        const record = {
             name: this.name,
             category: this.category,
             nif: this.nif,
@@ -109,6 +117,9 @@ export class Business {
             trial_ends_at: this.trialEndsAt,
             active: this.isActive
         };
+        if (this.subscriptionEndsAt) record.subscription_ends_at = this.subscriptionEndsAt;
+        if (this.lastPaidAt) record.last_paid_at = this.lastPaidAt;
+        return record;
     }
 
     /**
@@ -133,6 +144,52 @@ export class Business {
         if (this.status !== 'trial' || !this.trialEndsAt) return 0;
         const diffMs = new Date(this.trialEndsAt).getTime() - Date.now();
         return Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
+    }
+
+    /**
+     * Avalia o estado da subscrição mensal (35€/mês) com tolerância automática de 5 dias.
+     * @param {number} [graceDays=5]
+     * @returns {{ state: 'inactive'|'trial'|'active'|'grace'|'blocked', daysRemaining: number, graceDaysRemaining: number }}
+     */
+    getSubscriptionInfo(graceDays = 5) {
+        if (!this.isActive || this.status === 'inactive') {
+            return { state: 'inactive', daysRemaining: 0, graceDaysRemaining: 0 };
+        }
+
+        const dayMs = 1000 * 60 * 60 * 24;
+        const now = Date.now();
+
+        if (this.status === 'trial') {
+            if (!this.trialEndsAt) return { state: 'trial', daysRemaining: 30, graceDaysRemaining: graceDays };
+            const diffDays = Math.ceil((new Date(this.trialEndsAt).getTime() - now) / dayMs);
+            if (diffDays >= 0) return { state: 'trial', daysRemaining: diffDays, graceDaysRemaining: graceDays };
+            const graceLeft = graceDays + diffDays;
+            return graceLeft > 0
+                ? { state: 'grace', daysRemaining: 0, graceDaysRemaining: graceLeft }
+                : { state: 'blocked', daysRemaining: 0, graceDaysRemaining: 0 };
+        }
+
+        if (!this.subscriptionEndsAt) {
+            return { state: 'active', daysRemaining: 30, graceDaysRemaining: graceDays };
+        }
+
+        const diffDays = Math.ceil((new Date(this.subscriptionEndsAt).getTime() - now) / dayMs);
+        if (diffDays >= 0) {
+            return { state: 'active', daysRemaining: diffDays, graceDaysRemaining: graceDays };
+        }
+
+        const graceLeft = graceDays + diffDays;
+        return graceLeft > 0
+            ? { state: 'grace', daysRemaining: 0, graceDaysRemaining: graceLeft }
+            : { state: 'blocked', daysRemaining: 0, graceDaysRemaining: 0 };
+    }
+
+    /**
+     * Indica se a conta está bloqueada automaticamente por falta de pagamento após 5 dias de tolerância.
+     * @returns {boolean}
+     */
+    isBlockedForNonPayment() {
+        return this.getSubscriptionInfo(5).state === 'blocked';
     }
 
     /**

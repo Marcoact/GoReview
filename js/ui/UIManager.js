@@ -182,6 +182,54 @@ export class UIManager {
             btnCopyMbDetails: document.getElementById('btn-copy-mb-details'),
             btnGenerateMbSubmit: document.getElementById('btn-generate-mb-submit')
         };
+
+        this.populateReportMonthOptions();
+    }
+
+    /**
+     * Devolve a chave do mês atual no formato YYYY-MM (ex.: "2026-12").
+     * @returns {string}
+     */
+    static getCurrentMonthKey() {
+        const now = new Date();
+        const year = now.getFullYear();
+        const month = String(now.getMonth() + 1).padStart(2, '0');
+        return `${year}-${month}`;
+    }
+
+    /**
+     * Preenche dinamicamente o seletor de meses do relatório com os últimos 12 meses + "Todo o Histórico".
+     * @param {string} [selectedValue] - Valor a pré-selecionar (por defeito o mês atual).
+     * @returns {void}
+     */
+    populateReportMonthOptions(selectedValue = UIManager.getCurrentMonthKey()) {
+        const select = this.elements.reportMonthSelect;
+        if (!select) return;
+
+        const monthNames = [
+            'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+            'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
+        ];
+
+        select.replaceChildren();
+
+        const now = new Date();
+        for (let i = 0; i < 12; i += 1) {
+            const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+            const value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+            const label = `${monthNames[d.getMonth()]} ${d.getFullYear()}`;
+            const opt = document.createElement('option');
+            opt.value = value;
+            opt.textContent = label;
+            if (value === selectedValue) opt.selected = true;
+            select.appendChild(opt);
+        }
+
+        const allOpt = document.createElement('option');
+        allOpt.value = 'all';
+        allOpt.textContent = 'Todo o Histórico';
+        if (selectedValue === 'all') allOpt.selected = true;
+        select.appendChild(allOpt);
     }
 
     /**
@@ -461,6 +509,22 @@ export class UIManager {
      */
     #createStatusBadgeElement(business) {
         const badge = document.createElement('span');
+        const subInfo = typeof business.getSubscriptionInfo === 'function'
+            ? business.getSubscriptionInfo(5)
+            : { state: business.status, daysRemaining: 30, graceDaysRemaining: 5 };
+
+        if (subInfo.state === 'blocked') {
+            badge.className =
+                'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200';
+            badge.textContent = '🚫 Bloqueado (Pagamento)';
+            return badge;
+        }
+        if (subInfo.state === 'grace') {
+            badge.className =
+                'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-300';
+            badge.textContent = `⚠️ Em Atraso (${subInfo.graceDaysRemaining}d tolerância)`;
+            return badge;
+        }
         if (business.status === 'trial') {
             const days = business.getRemainingTrialDays();
             badge.className =
@@ -476,7 +540,9 @@ export class UIManager {
         }
         badge.className =
             'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200';
-        badge.textContent = '✅ Ativo';
+        badge.textContent = business.subscriptionEndsAt
+            ? `✅ Pago (${subInfo.daysRemaining}d)`
+            : '✅ Ativo';
         return badge;
     }
 
@@ -786,6 +852,14 @@ export class UIManager {
                 'px-2.5 py-1.5 rounded-lg text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200/80 transition';
             mbBtn.textContent = '💳 Cobrar MB';
 
+            const paidBtn = document.createElement('button');
+            paidBtn.type = 'button';
+            paidBtn.dataset.adminMarkPaid = biz.id || '';
+            paidBtn.title = 'Confirmar pagamento mensal (35€) e renovar validade por +30 dias';
+            paidBtn.className =
+                'px-2.5 py-1.5 rounded-lg text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200/80 transition';
+            paidBtn.textContent = '✅ Pago (+30d)';
+
             const editBtn = document.createElement('button');
             editBtn.type = 'button';
             editBtn.dataset.adminEdit = biz.id || '';
@@ -800,7 +874,7 @@ export class UIManager {
                 'px-2.5 py-1.5 rounded-lg text-xs font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200/60 transition';
             deleteBtn.textContent = '🗑️';
 
-            controls.append(statusSelect, openLink, qrBtn, reportBtn, mbBtn, editBtn, deleteBtn);
+            controls.append(statusSelect, openLink, qrBtn, reportBtn, mbBtn, paidBtn, editBtn, deleteBtn);
             row.append(left, controls, this.#createDotsDropdownElement(dropdownKey, biz));
             container.appendChild(row);
         });

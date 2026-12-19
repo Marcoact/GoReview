@@ -517,19 +517,17 @@ export class App {
      * @returns {Promise<void>}
      */
     async #executeReportAction(business, action) {
-        const month = this.#ui.elements.reportMonthSelect ? this.#ui.elements.reportMonthSelect.value : '2026-10';
-        const { report } = await this.#reviewService.getMonthlyReport(business, month);
-        if (!report) return;
+        const month = this.#ui.elements.reportMonthSelect
+            ? this.#ui.elements.reportMonthSelect.value
+            : UIManager.getCurrentMonthKey();
 
-        this.#reportBusiness = business;
-        this.#currentReportData = report;
-
-        if (action === 'csv') {
-            this.#downloadCsv(report);
-            return;
-        }
-        if (action === 'sql') {
-            this.#downloadSql(report);
+        if (action === 'csv' || action === 'sql') {
+            const { report } = await this.#reviewService.getMonthlyReport(business, month);
+            if (!report) return;
+            this.#reportBusiness = business;
+            this.#currentReportData = report;
+            if (action === 'csv') this.#downloadCsv(report);
+            else this.#downloadSql(report);
             return;
         }
 
@@ -542,10 +540,10 @@ export class App {
     /**
      * Abre o modal de relatório 3D para um estabelecimento.
      * @param {Business} business
-     * @param {string} monthFilter
+     * @param {string} [monthFilter]
      * @returns {Promise<void>}
      */
-    async #openReportModal(business, monthFilter = '2026-10') {
+    async #openReportModal(business, monthFilter = UIManager.getCurrentMonthKey()) {
         this.#reportBusiness = business;
         const { report } = await this.#reviewService.getMonthlyReport(business, monthFilter);
         if (!report) return;
@@ -738,6 +736,18 @@ export class App {
                         this.#activeMbBusiness = target;
                         this.#lastMbResult = null;
                         this.#ui.openMultibancoModal(target);
+                    }
+                    return;
+                }
+
+                const paidBtn = e.target.closest('[data-admin-mark-paid]');
+                if (paidBtn) {
+                    const id = paidBtn.getAttribute('data-admin-mark-paid');
+                    const target = this.#adminBusinesses.find((b) => b.id === id);
+                    if (!target) return;
+                    if (window.confirm(`Confirmar pagamento mensal (35€) de "${target.name}" e renovar validade por +30 dias?`)) {
+                        await this.#businessService.recordMonthlyPayment(id, 30);
+                        await this.#loadAdminPortal();
                     }
                     return;
                 }
