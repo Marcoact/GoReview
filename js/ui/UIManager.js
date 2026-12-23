@@ -760,10 +760,10 @@ export class UIManager {
         filtered.forEach((biz) => {
             const row = document.createElement('div');
             row.className =
-                'relative p-4 hover:bg-slate-50/70 transition flex flex-col sm:flex-row sm:items-center justify-between gap-4';
+                'relative p-4 sm:p-5 hover:bg-slate-50/70 transition flex flex-col gap-3.5';
 
             const left = document.createElement('div');
-            left.className = 'flex items-start sm:items-center gap-3.5 min-w-0 flex-1';
+            left.className = 'flex items-start sm:items-center gap-3.5 min-w-0 w-full';
             left.appendChild(this.#createAvatarElement(biz));
 
             const metaCol = document.createElement('div');
@@ -773,7 +773,7 @@ export class UIManager {
             topLine.className = 'flex flex-wrap items-center gap-2';
 
             const nameSpan = document.createElement('span');
-            nameSpan.className = 'text-sm font-bold text-slate-900 truncate';
+            nameSpan.className = 'text-sm font-bold text-slate-900';
             nameSpan.textContent = biz.name;
 
             const dropdownKey = `adm-${biz.nif}`;
@@ -782,7 +782,7 @@ export class UIManager {
             topLine.append(nameSpan, dotsBtn, this.#createStatusBadgeElement(biz));
 
             const subLine = document.createElement('div');
-            subLine.className = 'flex flex-wrap items-center gap-2 text-xs text-slate-500';
+            subLine.className = 'flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500';
 
             const catSpan = document.createElement('span');
             catSpan.textContent = biz.category;
@@ -801,9 +801,9 @@ export class UIManager {
             metaCol.append(topLine, subLine);
             left.appendChild(metaCol);
 
-            // Controlos de Administração
+            // Controlos de Administração (barra limpa abaixo dos dados do cliente)
             const controls = document.createElement('div');
-            controls.className = 'flex flex-wrap items-center gap-1.5 flex-shrink-0';
+            controls.className = 'flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100';
 
             const statusSelect = document.createElement('select');
             statusSelect.dataset.adminStatusSelect = biz.id || '';
