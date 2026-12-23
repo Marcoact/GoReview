@@ -110,13 +110,21 @@ export class App {
                 return;
             }
 
-            // Rota 1.5: Portal Privado do Cliente (?portal=NIF) — Dashboard dedicado sem acesso ao Admin
+            // Rota 1.5: Portal Privado do Cliente (?portal=NIF&key=TOKEN) — Protegido por Token Secreto (RGPD)
             const portalNif = this.#router.getPortalNif();
             if (portalNif) {
+                const portalKey = this.#router.getPortalKey();
                 const { business, error } = await this.#businessService.getByNif(portalNif);
                 if (error || !business) {
                     Logger.warn('App', `Portal do cliente indisponível para "${portalNif}": ${error}`);
                     this.#ui.showError(error || 'Portal não encontrado ou subscrição suspensa.');
+                    return;
+                }
+                if (!portalKey || !business.portalToken || portalKey !== business.portalToken) {
+                    Logger.warn('App', `Tentativa de acesso ao portal sem chave válida para "${portalNif}".`);
+                    this.#ui.showError(
+                        'Acesso restrito ao Portal do Cliente. Utilize o link privado completo (com chave de acesso) enviado pela equipa GoReview.'
+                    );
                     return;
                 }
                 this.#isClientPortalMode = true;
@@ -820,9 +828,19 @@ export class App {
                 const portalBtn = e.target.closest('[data-copy-portal]');
                 if (portalBtn) {
                     const nif = portalBtn.getAttribute('data-copy-portal');
+                    const target = this.#adminBusinesses.find((b) => b.nif === nif);
+                    if (!target) return;
+
+                    let token = target.portalToken;
+                    if (!token) {
+                        token = Business.generatePortalToken();
+                        await this.#businessService.update(target.id, { portalToken: token });
+                        target.portalToken = token;
+                    }
+
                     const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
                     const baseOrigin = isLocal ? 'https://goreview-review.netlify.app' : window.location.origin;
-                    const portalUrl = `${baseOrigin}/?portal=${encodeURIComponent(nif)}`;
+                    const portalUrl = `${baseOrigin}/?portal=${encodeURIComponent(nif)}&key=${encodeURIComponent(token)}`;
                     const copied = await this.#emailService.copyToClipboard(portalUrl);
                     if (copied) {
                         const orig = portalBtn.textContent;
@@ -1072,6 +1090,11 @@ export class App {
                 if (!el.qrCodeCanvas) return;
                 const dataUrl = el.qrCodeCanvas.toDataURL('image/png');
                 const clientName = el.qrModalClientName?.textContent || 'Estabelecimento';
+                const safeTitleName = clientName
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;');
 
                 // Criar iframe isolado e invisível para impressão direta do QR Code (evita ecrã branco do Chrome)
                 const iframe = document.createElement('iframe');
@@ -1090,7 +1113,7 @@ export class App {
 <html lang="pt">
 <head>
     <meta charset="UTF-8">
-    <title>QR Code - ${clientName}</title>
+    <title>QR Code - ${safeTitleName}</title>
     <style>
         @page {
             size: A4 portrait;

@@ -4,6 +4,7 @@
  */
 
 const { sendGmailSmtp } = require('./_utils/smtp');
+const { getCorsHeaders, isValidEmail, sanitizeFilename } = require('./_utils/security');
 
 function generateReportPdfBuffer(reportData) {
     const data = reportData || {};
@@ -189,22 +190,17 @@ function generateReportPdfBuffer(reportData) {
 }
 
 exports.handler = async (event) => {
+    const corsHeaders = { ...getCorsHeaders(event), 'Content-Type': 'application/json' };
+
     // Tratamento de CORS Preflight
     if (event.httpMethod === 'OPTIONS') {
-        return {
-            statusCode: 204,
-            headers: {
-                'Access-Control-Allow-Origin': '*',
-                'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-                'Access-Control-Allow-Methods': 'POST, OPTIONS'
-            }
-        };
+        return { statusCode: 204, headers: corsHeaders };
     }
 
     if (event.httpMethod !== 'POST') {
         return {
             statusCode: 405,
-            headers: { 'Access-Control-Allow-Origin': '*' },
+            headers: corsHeaders,
             body: JSON.stringify({ error: 'Método não permitido.' })
         };
     }
@@ -215,13 +211,21 @@ exports.handler = async (event) => {
         const subject = (payload.subject || '').trim();
         const body = (payload.body || '').trim();
         let pdfBase64 = payload.pdfBase64 || null;
-        const pdfFilename = payload.pdfFilename || 'relatorio-goreview.pdf';
+        const pdfFilename = sanitizeFilename(payload.pdfFilename || 'relatorio-goreview.pdf');
 
         if (!to || !subject || !body) {
             return {
                 statusCode: 400,
-                headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' },
+                headers: corsHeaders,
                 body: JSON.stringify({ error: 'Campos "to", "subject" e "body" são obrigatórios.' })
+            };
+        }
+
+        if (!isValidEmail(to)) {
+            return {
+                statusCode: 400,
+                headers: corsHeaders,
+                body: JSON.stringify({ error: 'Endereço de e-mail destinatário inválido.' })
             };
         }
 
@@ -244,14 +248,14 @@ exports.handler = async (event) => {
 
         return {
             statusCode: 200,
-            headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' },
+            headers: corsHeaders,
             body: JSON.stringify(result)
         };
     } catch (err) {
         console.error('[Netlify Function] Erro:', err);
         return {
             statusCode: 500,
-            headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' },
+            headers: corsHeaders,
             body: JSON.stringify({ error: err.message || 'Falha ao processar envio de e-mail.' })
         };
     }

@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS public.clients (
 ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS email VARCHAR(255);
 ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS subscription_ends_at TIMESTAMPTZ;
 ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS last_paid_at TIMESTAMPTZ;
+ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS portal_token VARCHAR(64);
 
 -- Atualizar o Café Central Lisboa com o e-mail oficial para envio de relatórios mensais
 UPDATE public.clients

@@ -12,7 +12,9 @@ export const ENV = Object.freeze({
     SUPABASE_ANON_KEY:
         'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9pd2ZpbGl6dXlpcnB5cmphd2d5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTMwMzY0MTcsImV4cCI6MjEwODYxMjQxN30.buOW1OnK-gTr-1yJPLbe2cwgbe91dAYh4t-UbDGF4n4',
     FORCE_MOCK_MODE: false,
-    ENABLE_DEBUG_LOGS: true,
+    ENABLE_DEBUG_LOGS:
+        typeof window !== 'undefined' &&
+        (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'),
     POSITIVE_RATING_THRESHOLD: 4,
     REDIRECT_DELAY_MS: 1200,
     ADMIN_AUTH: Object.freeze({

@@ -5,6 +5,7 @@
 
 const https = require('https');
 const { GMAIL_USER, sendGmailSmtp } = require('./_utils/smtp');
+const { escapeHtml, getCorsHeaders, isValidEmail } = require('./_utils/security');
 
 function generateIfthenpayReference({ mbKey, orderId, amount, description, email }) {
     return new Promise((resolve, reject) => {
@@ -69,21 +70,16 @@ function generateSimulatedReference(nif) {
 }
 
 exports.handler = async (event) => {
+    const corsHeaders = { ...getCorsHeaders(event), 'Content-Type': 'application/json' };
+
     if (event.httpMethod === 'OPTIONS') {
-        return {
-            statusCode: 204,
-            headers: {
-                'Access-Control-Allow-Origin': '*',
-                'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-                'Access-Control-Allow-Methods': 'POST, OPTIONS'
-            }
-        };
+        return { statusCode: 204, headers: corsHeaders };
     }
 
     if (event.httpMethod !== 'POST') {
         return {
             statusCode: 405,
-            headers: { 'Access-Control-Allow-Origin': '*' },
+            headers: corsHeaders,
             body: JSON.stringify({ error: 'Método não permitido.' })
         };
     }
@@ -97,11 +93,11 @@ exports.handler = async (event) => {
         const description = (payload.description || 'Subscrição Mensal GoReview').trim();
         const validityDays = Math.max(1, Number(payload.validityDays) || 5);
 
-        if (!businessEmail) {
+        if (!businessEmail || !isValidEmail(businessEmail)) {
             return {
                 statusCode: 400,
-                headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' },
-                body: JSON.stringify({ error: 'O estabelecimento não tem um e-mail associado para receber os dados de pagamento.' })
+                headers: corsHeaders,
+                body: JSON.stringify({ error: 'O estabelecimento não tem um e-mail válido associado para receber os dados de pagamento.' })
             };
         }
 
@@ -146,31 +142,31 @@ exports.handler = async (event) => {
             <div style="background-color: #0f172a; padding: 24px; text-align: center; border-bottom: 3px solid #4f46e5;">
                 <span style="display: inline-block; background-color: #e0e7ff; color: #3730a3; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 1px; padding: 4px 12px; border-radius: 9999px; margin-bottom: 8px;">💳 Pagamento Multibanco</span>
                 <h1 style="color: #ffffff; font-size: 20px; font-weight: 700; margin: 0;">Referência de Pagamento GoReview</h1>
-                <p style="color: #94a3b8; font-size: 13px; margin: 6px 0 0 0;">${businessName}${businessNif ? ` • NIF ${businessNif}` : ''}</p>
+                <p style="color: #94a3b8; font-size: 13px; margin: 6px 0 0 0;">${escapeHtml(businessName)}${businessNif ? ` • NIF ${escapeHtml(businessNif)}` : ''}</p>
             </div>
             <div style="padding: 24px;">
                 <p style="font-size: 14px; color: #334155; line-height: 1.6; margin-top: 0;">
                     Exmo.(a) Gerente,<br/>
-                    Segue abaixo a referência Multibanco para liquidação de: <strong>${description}</strong>.
+                    Segue abaixo a referência Multibanco para liquidação de: <strong>${escapeHtml(description)}</strong>.
                 </p>
 
                 <div style="background-color: #f8fafc; border: 2px solid #cbd5e1; border-radius: 14px; padding: 20px; margin: 20px 0;">
                     <table style="width: 100%; border-collapse: collapse; font-size: 15px;">
                         <tr>
                             <td style="padding: 8px 0; color: #64748b; font-weight: 600;">Entidade</td>
-                            <td style="padding: 8px 0; text-align: right; font-family: monospace; font-size: 18px; font-weight: 800; color: #0f172a;">${refData.entity}</td>
+                            <td style="padding: 8px 0; text-align: right; font-family: monospace; font-size: 18px; font-weight: 800; color: #0f172a;">${escapeHtml(refData.entity)}</td>
                         </tr>
                         <tr style="border-top: 1px solid #e2e8f0;">
                             <td style="padding: 8px 0; color: #64748b; font-weight: 600;">Referência</td>
-                            <td style="padding: 8px 0; text-align: right; font-family: monospace; font-size: 18px; font-weight: 800; color: #4f46e5;">${refData.reference}</td>
+                            <td style="padding: 8px 0; text-align: right; font-family: monospace; font-size: 18px; font-weight: 800; color: #4f46e5;">${escapeHtml(refData.reference)}</td>
                         </tr>
                         <tr style="border-top: 1px solid #e2e8f0;">
                             <td style="padding: 8px 0; color: #64748b; font-weight: 600;">Valor</td>
-                            <td style="padding: 8px 0; text-align: right; font-size: 18px; font-weight: 800; color: #059669;">${amountFormatted}</td>
+                            <td style="padding: 8px 0; text-align: right; font-size: 18px; font-weight: 800; color: #059669;">${escapeHtml(amountFormatted)}</td>
                         </tr>
                         <tr style="border-top: 1px solid #e2e8f0;">
                             <td style="padding: 8px 0; color: #64748b; font-weight: 600;">Data Limite</td>
-                            <td style="padding: 8px 0; text-align: right; font-size: 14px; font-weight: 700; color: #334155;">${dueDateStr}</td>
+                            <td style="padding: 8px 0; text-align: right; font-size: 14px; font-weight: 700; color: #334155;">${escapeHtml(dueDateStr)}</td>
                         </tr>
                     </table>
                 </div>
@@ -200,7 +196,7 @@ exports.handler = async (event) => {
 
         return {
             statusCode: 200,
-            headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' },
+            headers: corsHeaders,
             body: JSON.stringify({
                 success: true,
                 entity: refData.entity,
@@ -216,7 +212,7 @@ exports.handler = async (event) => {
         console.error('[Netlify Function MB] Erro:', err);
         return {
             statusCode: 500,
-            headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' },
+            headers: corsHeaders,
             body: JSON.stringify({ error: err.message || 'Falha ao gerar ou enviar referência Multibanco.' })
         };
     }

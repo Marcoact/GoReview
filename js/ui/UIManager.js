@@ -688,9 +688,7 @@ export class UIManager {
             nameLink.className = 'text-sm font-bold text-slate-900 hover:text-indigo-600 transition truncate';
             nameLink.textContent = biz.name;
 
-            const dropdownKey = `dir-${biz.nif}`;
-            const dotsBtn = this.#createDotsTriggerButton(dropdownKey, biz.name);
-            titleRow.append(nameLink, dotsBtn);
+            titleRow.append(nameLink);
 
             const categoryP = document.createElement('p');
             categoryP.className = 'text-xs text-slate-500 truncate';
@@ -713,7 +711,7 @@ export class UIManager {
             testLink.className = 'text-xs font-semibold text-indigo-600 hover:text-indigo-800 transition flex-shrink-0 ml-2';
             testLink.textContent = 'Avaliar →';
 
-            card.append(leftGroup, testLink, this.#createDotsDropdownElement(dropdownKey, biz));
+            card.append(leftGroup, testLink);
             container.appendChild(card);
         });
     }

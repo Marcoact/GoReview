@@ -28,8 +28,33 @@ const path = require('path');
 })();
 
 const { GMAIL_USER, sendGmailSmtp } = require('./netlify/functions/_utils/smtp');
+const { escapeHtml, getCorsHeaders, isValidEmail, sanitizeFilename } = require('./netlify/functions/_utils/security');
 
 const PORT = process.env.PORT || 3001;
+const MAX_BODY_BYTES = 1024 * 1024; // 1 MB limite anti-DoS
+
+function readRequestBody(req, res, onComplete) {
+    let bodyRaw = '';
+    let receivedBytes = 0;
+    let aborted = false;
+
+    req.on('data', (chunk) => {
+        if (aborted) return;
+        receivedBytes += chunk.length;
+        if (receivedBytes > MAX_BODY_BYTES) {
+            aborted = true;
+            res.writeHead(413, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Pedido demasiado grande (limite máximo 1 MB).' }));
+            req.destroy();
+            return;
+        }
+        bodyRaw += chunk;
+    });
+
+    req.on('end', () => {
+        if (!aborted) onComplete(bodyRaw);
+    });
+}
 
 /**
  * Gera um ficheiro PDF 1.4 executivo nativo (sem dependências externas)
@@ -264,10 +289,11 @@ const MIME_TYPES = {
 };
 
 const server = http.createServer((req, res) => {
-    // Configuração de cabeçalhos CORS (permite que o Live Server ou app local aceda)
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    // Cabeçalhos CORS restritos + Cabeçalhos de Segurança HTTP
+    const corsHeaders = getCorsHeaders(req.headers.origin);
+    Object.entries(corsHeaders).forEach(([k, v]) => res.setHeader(k, v));
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
 
     if (req.method === 'OPTIONS') {
         res.writeHead(204);
@@ -280,16 +306,20 @@ const server = http.createServer((req, res) => {
 
     // ROTA DA API: Envio Automático de E-mails
     if (pathname === '/api/send-email' && req.method === 'POST') {
-        let bodyRaw = '';
-        req.on('data', (chunk) => bodyRaw += chunk);
-        req.on('end', async () => {
+        readRequestBody(req, res, async (bodyRaw) => {
             try {
                 const payload = JSON.parse(bodyRaw || '{}');
                 const to = (payload.to || '').trim();
                 const subject = (payload.subject || '').trim();
                 const body = (payload.body || '').trim();
                 let pdfBase64 = payload.pdfBase64 || null;
-                const pdfFilename = payload.pdfFilename || 'relatorio-goreview.pdf';
+                const pdfFilename = sanitizeFilename(payload.pdfFilename || 'relatorio-goreview.pdf');
+
+                if (!to || !subject || !body || !isValidEmail(to)) {
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ error: 'Campos "to" (e-mail válido), "subject" e "body" são obrigatórios.' }));
+                    return;
+                }
 
                 if (!pdfBase64 && payload.report) {
                     try {
@@ -299,12 +329,6 @@ const server = http.createServer((req, res) => {
                     } catch (errPdf) {
                         console.error('[PDF] Erro ao sintetizar buffer PDF para o e-mail:', errPdf);
                     }
-                }
-
-                if (!to || !subject || !body) {
-                    res.writeHead(400, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify({ error: 'Campos "to", "subject" e "body" são obrigatórios.' }));
-                    return;
                 }
 
                 console.log(`[API] A disparar e-mail de ${GMAIL_USER} para ${to}...`);
@@ -329,9 +353,7 @@ const server = http.createServer((req, res) => {
 
     // ROTA DA API: Alerta Instantâneo de Reclamação com Ação WhatsApp
     if (pathname === '/api/send-complaint-alert' && req.method === 'POST') {
-        let bodyRaw = '';
-        req.on('data', (chunk) => bodyRaw += chunk);
-        req.on('end', async () => {
+        readRequestBody(req, res, async (bodyRaw) => {
             try {
                 const payload = JSON.parse(bodyRaw || '{}');
                 const businessName = (payload.businessName || 'Estabelecimento').trim();
@@ -394,13 +416,17 @@ const server = http.createServer((req, res) => {
                 textBody += `🔒 Esta crítica NÃO foi publicada no Google. Foi retida no seu canal confidencial GoReview.\n`;
                 textBody += `Aceda ao Portal de Administração para gerir as reclamações: http://localhost:3001/?admin=true\n`;
 
-                // Corpo em HTML de Alto Impacto com Botões de Resposta Imediata
+                // Corpo em HTML de Alto Impacto com Botões de Resposta Imediata (com escape HTML anti-injeção)
+                const safeBusinessName = escapeHtml(businessName);
+                const safeComment = escapeHtml(comment);
+                const safeContact = escapeHtml(customerContact || 'Sem contacto facultado');
+
                 let htmlBody = `
                 <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
                     <div style="background-color: #0f172a; padding: 24px; text-align: center; border-bottom: 3px solid #ef4444;">
                         <span style="display: inline-block; background-color: #fee2e2; color: #991b1b; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 1px; padding: 4px 12px; border-radius: 9999px; margin-bottom: 8px;">🚨 Alerta Crítico GoReview</span>
                         <h1 style="color: #ffffff; font-size: 20px; font-weight: 700; margin: 0;">Nova Reclamação Privada Registada</h1>
-                        <p style="color: #94a3b8; font-size: 13px; margin: 6px 0 0 0;">${businessName}</p>
+                        <p style="color: #94a3b8; font-size: 13px; margin: 6px 0 0 0;">${safeBusinessName}</p>
                     </div>
                     <div style="padding: 24px;">
                         <div style="background-color: #fff1f2; border: 1px solid #fecdd3; border-radius: 12px; padding: 16px; margin-bottom: 20px;">
@@ -408,11 +434,11 @@ const server = http.createServer((req, res) => {
                                 <span style="font-size: 16px; font-weight: bold; color: #9f1239;">Classificação: ${starsText} (${rating}★)</span>
                                 <span style="display: inline-block; margin-left: 8px; font-size: 11px; color: #e11d48; font-weight: 600; background: #ffe4e6; padding: 2px 8px; border-radius: 6px;">Retida no Filtro Confidencial</span>
                             </div>
-                            <p style="font-size: 15px; color: #1e293b; line-height: 1.5; margin: 10px 0; font-style: italic;">"${comment}"</p>
+                            <p style="font-size: 15px; color: #1e293b; line-height: 1.5; margin: 10px 0; font-style: italic;">"${safeComment}"</p>
                         </div>
                         <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px; margin-bottom: 24px;">
                             <span style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">Contacto Indicado pelo Cliente</span>
-                            <p style="font-size: 18px; font-weight: 700; color: #0f172a; margin: 6px 0 16px 0;">${customerContact || 'Sem contacto facultado'}</p>
+                            <p style="font-size: 18px; font-weight: 700; color: #0f172a; margin: 6px 0 16px 0;">${safeContact}</p>
 
                             ${(waUrl || telUrl || mailtoUrl) ? `
                             <div style="border-top: 1px solid #e2e8f0; padding-top: 14px; text-align: center;">
@@ -483,11 +509,9 @@ const server = http.createServer((req, res) => {
 
     // ROTA DA API: Gerar Entidade e Referência Multibanco + Enviar por E-mail
     if (pathname === '/api/send-multibanco-payment' && req.method === 'POST') {
-        let bodyRaw = '';
-        req.on('data', (chunk) => (bodyRaw += chunk));
-        req.on('end', async () => {
+        readRequestBody(req, res, async (bodyRaw) => {
             try {
-                const fnRes = await mbHandler.handler({ httpMethod: 'POST', body: bodyRaw });
+                const fnRes = await mbHandler.handler({ httpMethod: 'POST', headers: req.headers, body: bodyRaw });
                 res.writeHead(fnRes.statusCode || 200, { 'Content-Type': 'application/json' });
                 res.end(fnRes.body);
             } catch (err) {
@@ -501,9 +525,7 @@ const server = http.createServer((req, res) => {
 
     // ROTA DA API: Acumular Crítica Negativa para o Resumo Diário
     if (pathname === '/api/queue-complaint' && req.method === 'POST') {
-        let bodyRaw = '';
-        req.on('data', (chunk) => (bodyRaw += chunk));
-        req.on('end', () => {
+        readRequestBody(req, res, (bodyRaw) => {
             try {
                 const payload = JSON.parse(bodyRaw || '{}');
                 const queue = readComplaintsQueue();
@@ -539,9 +561,7 @@ const server = http.createServer((req, res) => {
 
     // ROTA DA API: Disparar Resumo Diário de Críticas Agora
     if (pathname === '/api/send-daily-digest' && req.method === 'POST') {
-        let bodyRaw = '';
-        req.on('data', (chunk) => (bodyRaw += chunk));
-        req.on('end', async () => {
+        readRequestBody(req, res, async (bodyRaw) => {
             try {
                 const payload = JSON.parse(bodyRaw || '{}');
                 const explicit = Array.isArray(payload.complaints) && payload.complaints.length > 0 ? payload.complaints : null;

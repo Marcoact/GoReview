@@ -471,50 +471,9 @@
                     <div class="space-y-1 w-full">
                         <span id="client-nif-badge" class="hidden inline-block text-[11px] font-mono font-semibold text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-full"></span>
 
-                        <!-- Nome do Estabelecimento + Botão 3 Pontinhos (⋯) em frente ao nome -->
-                        <div class="relative flex items-center justify-center gap-1.5">
+                        <!-- Nome do Estabelecimento (sem menu de relatórios público — conformidade RGPD) -->
+                        <div class="relative flex items-center justify-center">
                             <h1 id="client-name" class="text-2xl font-bold text-slate-900 tracking-tight"></h1>
-
-                            <div class="relative inline-block text-left">
-                                <button
-                                    type="button"
-                                    id="main-client-menu-btn"
-                                    title="Opções e Relatório Mensal"
-                                    aria-label="Opções do estabelecimento"
-                                    class="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition"
-                                >
-                                    <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
-                                        <path d="M6 10a2 2 0 11-4 0 2 2 0 014 0zM12 10a2 2 0 11-4 0 2 2 0 014 0zM16 12a2 2 0 100-4 2 2 0 000 4z" />
-                                    </svg>
-                                </button>
-
-                                <div
-                                    id="main-client-dropdown"
-                                    class="hidden absolute right-0 mt-1.5 w-60 origin-top-right rounded-xl bg-white shadow-lg ring-1 ring-slate-200 divide-y divide-slate-100 z-30"
-                                >
-                                    <div class="px-3 py-2 bg-slate-50/70 rounded-t-xl">
-                                        <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Relatório Mensal 3D</p>
-                                    </div>
-                                    <div class="py-1">
-                                        <button type="button" data-report-action="open" class="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 transition text-left">
-                                            <span>📊</span>
-                                            <span>Ver Relatório & Gráficos 3D</span>
-                                        </button>
-                                        <button type="button" data-report-action="pdf" class="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 transition text-left">
-                                            <span>🖨️</span>
-                                            <span>Exportar Relatório (PDF)</span>
-                                        </button>
-                                        <button type="button" data-report-action="csv" class="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 transition text-left">
-                                            <span>📥</span>
-                                            <span>Exportar Críticas (CSV / Excel)</span>
-                                        </button>
-                                        <button type="button" data-report-action="sql" class="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 transition text-left">
-                                            <span>🗄️</span>
-                                            <span>Exportar Relatório SQL (.sql)</span>
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
                         </div>
 
                         <p class="text-sm font-semibold text-slate-700">Como avalia a sua experiência hoje?</p>

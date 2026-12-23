@@ -80,6 +80,12 @@ export class BusinessService {
             return { business: null, error: 'Nenhum NIF ou identificador de empresa foi indicado na URL.' };
         }
 
+        // Bloquear caracteres especiais (proteção contra manipulação de filtros PostgREST .or())
+        if (!/^[a-z0-9-]+$/.test(cleanId)) {
+            Logger.warn('BusinessService', `Identificador com caracteres inválidos rejeitado: "${cleanId}"`);
+            return { business: null, error: 'Identificador de estabelecimento inválido.' };
+        }
+
         // Se for composto apenas por dígitos, validar através do ValidatorService (9 dígitos + Mod 11 / Whitelist)
         if (/^\d+$/.test(cleanId)) {
             const validation = ValidatorService.validateNif(cleanId, { allowTestNifs: true });
@@ -317,6 +323,7 @@ export class BusinessService {
             email: payload.email ? ValidatorService.sanitizeText(payload.email, 160).toLowerCase() : null,
             logoUrl: payload.logoUrl || payload.logo_url ? ValidatorService.sanitizeText(payload.logoUrl || payload.logo_url, 500) : null,
             googleReviewUrl: googleUrl,
+            portalToken: Business.generatePortalToken(),
             status: payload.status || 'trial'
         });
 
@@ -371,13 +378,24 @@ export class BusinessService {
         }
         if (updates.logoUrl !== undefined || updates.logo_url !== undefined) {
             const rawLogo = updates.logoUrl ?? updates.logo_url;
-            dbUpdates.logo_url = rawLogo ? ValidatorService.sanitizeText(rawLogo, 500) : null;
+            const cleanLogo = rawLogo ? ValidatorService.sanitizeText(rawLogo, 500) : null;
+            if (cleanLogo && !ValidatorService.isValidUrl(cleanLogo)) {
+                return { business: null, error: 'O URL do logótipo deve ser um endereço HTTP/HTTPS válido.' };
+            }
+            dbUpdates.logo_url = cleanLogo;
         }
         if (updates.googleReviewUrl !== undefined || updates.google_review_url !== undefined) {
-            dbUpdates.google_review_url = ValidatorService.sanitizeText(
+            const cleanGoogleUrl = ValidatorService.sanitizeText(
                 updates.googleReviewUrl ?? updates.google_review_url,
                 1500
             );
+            if (!ValidatorService.isValidUrl(cleanGoogleUrl)) {
+                return { business: null, error: 'Indique um endereço URL válido (http:// ou https://) para o Google.' };
+            }
+            dbUpdates.google_review_url = cleanGoogleUrl;
+        }
+        if (updates.portalToken !== undefined || updates.portal_token !== undefined) {
+            dbUpdates.portal_token = ValidatorService.sanitizeText(updates.portalToken ?? updates.portal_token, 64);
         }
         if (updates.status !== undefined) {
             dbUpdates.status = updates.status;

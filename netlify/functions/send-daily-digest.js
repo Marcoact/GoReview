@@ -6,6 +6,7 @@
 
 const https = require('https');
 const { GMAIL_USER, sendGmailSmtp } = require('./_utils/smtp');
+const { escapeHtml, getCorsHeaders } = require('./_utils/security');
 
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://oiwfilizuyirpyrjawgy.supabase.co';
 const SUPABASE_KEY =
@@ -70,11 +71,11 @@ function buildDigestEmail({ businessName, complaints }) {
         <div style="background-color: #ffffff; border: 1px solid #fecdd3; border-left: 4px solid #e11d48; border-radius: 12px; padding: 16px; margin-bottom: 14px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
                 <span style="font-size: 14px; font-weight: 800; color: #9f1239;">#${idx + 1} • ${starsText} (${rating}★)</span>
-                ${timeStr ? `<span style="font-size: 11px; color: #64748b; font-weight: 600;">🕒 ${timeStr}</span>` : ''}
+                ${timeStr ? `<span style="font-size: 11px; color: #64748b; font-weight: 600;">🕒 ${escapeHtml(timeStr)}</span>` : ''}
             </div>
-            <p style="font-size: 14px; color: #1e293b; line-height: 1.5; margin: 8px 0; font-style: italic;">"${comment}"</p>
+            <p style="font-size: 14px; color: #1e293b; line-height: 1.5; margin: 8px 0; font-style: italic;">"${escapeHtml(comment)}"</p>
             <p style="font-size: 12px; color: #475569; margin: 8px 0 10px 0;">
-                <strong>Contacto:</strong> ${contact || '<span style="color:#94a3b8;">Sem contacto facultado</span>'}
+                <strong>Contacto:</strong> ${contact ? escapeHtml(contact) : '<span style="color:#94a3b8;">Sem contacto facultado</span>'}
             </p>
             ${(telUrl || waUrl || smsUrl || mailtoUrl) ? `
             <div style="padding-top: 8px; border-top: 1px solid #f1f5f9;">
@@ -92,8 +93,8 @@ function buildDigestEmail({ businessName, complaints }) {
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 620px; margin: 0 auto; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
         <div style="background-color: #0f172a; padding: 24px; text-align: center; border-bottom: 3px solid #f59e0b;">
             <span style="display: inline-block; background-color: #fef3c7; color: #92400e; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 1px; padding: 4px 12px; border-radius: 9999px; margin-bottom: 8px;">📋 Resumo Diário Consolidado</span>
-            <h1 style="color: #ffffff; font-size: 20px; font-weight: 700; margin: 0;">Críticas Privadas de Hoje (${dateStr})</h1>
-            <p style="color: #94a3b8; font-size: 13px; margin: 6px 0 0 0;">${businessName} • ${count} ${count === 1 ? 'registo retido' : 'registos retidos'}</p>
+            <h1 style="color: #ffffff; font-size: 20px; font-weight: 700; margin: 0;">Críticas Privadas de Hoje (${escapeHtml(dateStr)})</h1>
+            <p style="color: #94a3b8; font-size: 13px; margin: 6px 0 0 0;">${escapeHtml(businessName)} • ${count} ${count === 1 ? 'registo retido' : 'registos retidos'}</p>
         </div>
         <div style="padding: 20px;">
             <p style="font-size: 13px; color: #475569; margin-top: 0; margin-bottom: 16px;">
@@ -178,15 +179,10 @@ async function fetchUnsentFromSupabase() {
 }
 
 exports.handler = async (event) => {
+    const corsHeaders = { ...getCorsHeaders(event), 'Content-Type': 'application/json' };
+
     if (event.httpMethod === 'OPTIONS') {
-        return {
-            statusCode: 204,
-            headers: {
-                'Access-Control-Allow-Origin': '*',
-                'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-                'Access-Control-Allow-Methods': 'POST, OPTIONS'
-            }
-        };
+        return { statusCode: 204, headers: corsHeaders };
     }
 
     try {
@@ -212,7 +208,7 @@ exports.handler = async (event) => {
         if (items.length === 0) {
             return {
                 statusCode: 200,
-                headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' },
+                headers: corsHeaders,
                 body: JSON.stringify({ success: true, sentCount: 0, message: 'Não existem críticas negativas pendentes para enviar.' })
             };
         }
@@ -252,7 +248,7 @@ exports.handler = async (event) => {
 
         return {
             statusCode: 200,
-            headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' },
+            headers: corsHeaders,
             body: JSON.stringify({
                 success: true,
                 sentCount: items.length,
@@ -265,7 +261,7 @@ exports.handler = async (event) => {
         console.error('[Netlify Function Daily Digest] Erro:', err);
         return {
             statusCode: 500,
-            headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' },
+            headers: corsHeaders,
             body: JSON.stringify({ error: err.message || 'Falha ao enviar resumo diário.' })
         };
     }

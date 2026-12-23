@@ -36,6 +36,7 @@ export class Business {
         trialEndsAt = null,
         subscriptionEndsAt = null,
         lastPaidAt = null,
+        portalToken = null,
         isActive = true,
         createdAt = null
     }) {
@@ -65,6 +66,8 @@ export class Business {
         this.subscriptionEndsAt = subscriptionEndsAt || null;
         /** @type {string|null} */
         this.lastPaidAt = lastPaidAt || null;
+        /** @type {string|null} */
+        this.portalToken = portalToken ? String(portalToken).trim() : null;
         /** @type {boolean} */
         this.isActive = resolvedStatus !== 'inactive' && Boolean(isActive);
         /** @type {string} */
@@ -95,6 +98,7 @@ export class Business {
             trialEndsAt: row.trial_ends_at ?? row.trialEndsAt ?? null,
             subscriptionEndsAt: row.subscription_ends_at ?? row.subscriptionEndsAt ?? null,
             lastPaidAt: row.last_paid_at ?? row.lastPaidAt ?? null,
+            portalToken: row.portal_token ?? row.portalToken ?? null,
             isActive: resolvedStatus !== 'inactive' && row.active !== false,
             createdAt: row.created_at ?? row.createdAt ?? null
         });
@@ -119,7 +123,24 @@ export class Business {
         };
         if (this.subscriptionEndsAt) record.subscription_ends_at = this.subscriptionEndsAt;
         if (this.lastPaidAt) record.last_paid_at = this.lastPaidAt;
+        if (this.portalToken) record.portal_token = this.portalToken;
         return record;
+    }
+
+    /**
+     * Gera um token aleatório criptograficamente seguro (24 caracteres hex) para acesso ao Portal Privado do Cliente.
+     * @returns {string}
+     */
+    static generatePortalToken() {
+        const bytes = new Uint8Array(12);
+        if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+            crypto.getRandomValues(bytes);
+        } else {
+            for (let i = 0; i < bytes.length; i += 1) {
+                bytes[i] = Math.floor(Math.random() * 256);
+            }
+        }
+        return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
     }
 
     /**

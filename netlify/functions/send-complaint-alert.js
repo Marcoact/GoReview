@@ -4,23 +4,19 @@
  */
 
 const { GMAIL_USER, sendGmailSmtp } = require('./_utils/smtp');
+const { escapeHtml, getCorsHeaders } = require('./_utils/security');
 
 exports.handler = async (event) => {
+    const corsHeaders = { ...getCorsHeaders(event), 'Content-Type': 'application/json' };
+
     if (event.httpMethod === 'OPTIONS') {
-        return {
-            statusCode: 204,
-            headers: {
-                'Access-Control-Allow-Origin': '*',
-                'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-                'Access-Control-Allow-Methods': 'POST, OPTIONS'
-            }
-        };
+        return { statusCode: 204, headers: corsHeaders };
     }
 
     if (event.httpMethod !== 'POST') {
         return {
             statusCode: 405,
-            headers: { 'Access-Control-Allow-Origin': '*' },
+            headers: corsHeaders,
             body: JSON.stringify({ error: 'Método não permitido.' })
         };
     }
@@ -83,12 +79,16 @@ exports.handler = async (event) => {
         }
         textBody += `🔒 Esta crítica NÃO foi publicada no Google. Foi retida no seu canal confidencial GoReview.\n`;
 
+        const safeBusinessName = escapeHtml(businessName);
+        const safeComment = escapeHtml(comment);
+        const safeContact = escapeHtml(customerContact || 'Sem contacto facultado');
+
         let htmlBody = `
         <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
             <div style="background-color: #0f172a; padding: 24px; text-align: center; border-bottom: 3px solid #ef4444;">
                 <span style="display: inline-block; background-color: #fee2e2; color: #991b1b; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 1px; padding: 4px 12px; border-radius: 9999px; margin-bottom: 8px;">🚨 Alerta Crítico GoReview</span>
                 <h1 style="color: #ffffff; font-size: 20px; font-weight: 700; margin: 0;">Nova Reclamação Privada Registada</h1>
-                <p style="color: #94a3b8; font-size: 13px; margin: 6px 0 0 0;">${businessName}</p>
+                <p style="color: #94a3b8; font-size: 13px; margin: 6px 0 0 0;">${safeBusinessName}</p>
             </div>
             <div style="padding: 24px;">
                 <div style="background-color: #fff1f2; border: 1px solid #fecdd3; border-radius: 12px; padding: 16px; margin-bottom: 20px;">
@@ -96,11 +96,11 @@ exports.handler = async (event) => {
                         <span style="font-size: 16px; font-weight: bold; color: #9f1239;">Classificação: ${starsText} (${rating}★)</span>
                         <span style="display: inline-block; margin-left: 8px; font-size: 11px; color: #e11d48; font-weight: 600; background: #ffe4e6; padding: 2px 8px; border-radius: 6px;">Retida no Filtro Confidencial</span>
                     </div>
-                    <p style="font-size: 15px; color: #1e293b; line-height: 1.5; margin: 10px 0; font-style: italic;">"${comment}"</p>
+                    <p style="font-size: 15px; color: #1e293b; line-height: 1.5; margin: 10px 0; font-style: italic;">"${safeComment}"</p>
                 </div>
                 <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px; margin-bottom: 24px;">
                     <span style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">Contacto Indicado pelo Cliente</span>
-                    <p style="font-size: 18px; font-weight: 700; color: #0f172a; margin: 6px 0 16px 0;">${customerContact || 'Sem contacto facultado'}</p>
+                    <p style="font-size: 18px; font-weight: 700; color: #0f172a; margin: 6px 0 16px 0;">${safeContact}</p>
 
                     ${(waUrl || telUrl || mailtoUrl) ? `
                     <div style="border-top: 1px solid #e2e8f0; padding-top: 14px; text-align: center;">
@@ -159,14 +159,14 @@ exports.handler = async (event) => {
 
         return {
             statusCode: 200,
-            headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' },
+            headers: corsHeaders,
             body: JSON.stringify(result)
         };
     } catch (err) {
         console.error('[Netlify Function Alert] Erro:', err);
         return {
             statusCode: 500,
-            headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' },
+            headers: corsHeaders,
             body: JSON.stringify({ error: err.message || 'Falha ao disparar alerta.' })
         };
     }

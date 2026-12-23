@@ -57,13 +57,26 @@ export class Router {
     }
 
     /**
-     * Constrói o link completo para o Portal Privado do Cliente (`?portal=<nif>`).
+     * Extrai e limpa o parâmetro `?key=` usado para autenticar o acesso ao Portal Privado do Cliente.
+     * @returns {string|null}
+     */
+    getPortalKey() {
+        const rawKey = this.#searchParams.get('key');
+        if (!rawKey) return null;
+        const cleaned = rawKey.trim();
+        return /^[a-zA-Z0-9_-]{8,64}$/.test(cleaned) ? cleaned : null;
+    }
+
+    /**
+     * Constrói o link completo para o Portal Privado do Cliente (`?portal=<nif>&key=<token>`).
      * @param {string} nif - NIF do estabelecimento.
+     * @param {string} [token] - Token secreto do estabelecimento.
      * @returns {string}
      */
-    buildPortalUrl(nif) {
+    buildPortalUrl(nif, token = '') {
         const cleanNif = String(nif || '').trim();
-        return `${this.getBaseUrl()}?portal=${encodeURIComponent(cleanNif)}`;
+        const keyPart = token ? `&key=${encodeURIComponent(token)}` : '';
+        return `${this.getBaseUrl()}?portal=${encodeURIComponent(cleanNif)}${keyPart}`;
     }
 
     /**
@@ -93,6 +106,18 @@ export class Router {
     redirectTo(targetUrl, delayMs = 0) {
         if (!targetUrl || typeof targetUrl !== 'string') {
             Logger.error('Router', 'Tentativa de redirecionamento para um URL inválido.', targetUrl);
+            return;
+        }
+
+        // Validação estrita de protocolo para impedir esquemas perigosos (ex: javascript:, data:)
+        try {
+            const parsed = new URL(targetUrl.trim());
+            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+                Logger.error('Router', 'Protocolo bloqueado no redirecionamento:', parsed.protocol);
+                return;
+            }
+        } catch (_) {
+            Logger.error('Router', 'URL malformado bloqueado no redirecionamento:', targetUrl);
             return;
         }
 

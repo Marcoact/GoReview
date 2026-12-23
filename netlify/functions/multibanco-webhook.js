@@ -7,6 +7,7 @@
  */
 
 const https = require('https');
+const { getCorsHeaders, timingSafeEqualStr } = require('./_utils/security');
 
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://oiwfilizuyirpyrjawgy.supabase.co';
 const SUPABASE_KEY =
@@ -55,7 +56,7 @@ function supabasePatchClientByNif(nif, updatePayload) {
 
 exports.handler = async (event) => {
     const corsHeaders = {
-        'Access-Control-Allow-Origin': '*',
+        ...getCorsHeaders(event),
         'Content-Type': 'application/json'
     };
 
@@ -74,10 +75,20 @@ exports.handler = async (event) => {
             }
         }
 
-        // 1. Validar chave anti-phishing (obrigatória quando configurada nas variáveis de ambiente do Netlify)
-        const expectedKey = process.env.IFTHENPAY_ANTI_PHISHING_KEY || '';
-        const providedKey = query.chave || query.key || body.chave || body.key || '';
-        if (expectedKey && providedKey !== expectedKey) {
+        // 1. Validar chave anti-phishing em modo fail-closed (obrigatória no servidor)
+        const expectedKey = (process.env.IFTHENPAY_ANTI_PHISHING_KEY || '').trim();
+        if (!expectedKey) {
+            return {
+                statusCode: 503,
+                headers: corsHeaders,
+                body: JSON.stringify({
+                    error: 'Webhook Multibanco desativado: configure IFTHENPAY_ANTI_PHISHING_KEY nas variáveis de ambiente.'
+                })
+            };
+        }
+
+        const providedKey = String(query.chave || query.key || body.chave || body.key || '').trim();
+        if (!timingSafeEqualStr(providedKey, expectedKey)) {
             return {
                 statusCode: 403,
                 headers: corsHeaders,
