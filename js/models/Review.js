@@ -25,6 +25,7 @@ export class Review {
         comment = null,
         customerContact = null,
         redirectedToGoogle = false,
+        resolved = false,
         createdAt = null
     }) {
         /** @type {string|null} */
@@ -39,6 +40,8 @@ export class Review {
         this.customerContact = customerContact ? String(customerContact).trim() : null;
         /** @type {boolean} */
         this.redirectedToGoogle = Boolean(redirectedToGoogle);
+        /** @type {boolean} */
+        this.resolved = Boolean(resolved);
         /** @type {string} */
         this.createdAt = createdAt || new Date().toISOString();
     }
@@ -78,6 +81,7 @@ export class Review {
             comment: row.comment ?? null,
             customerContact: row.contact_info ?? row.customerContact ?? null,
             redirectedToGoogle: Boolean(row.redirected_to_google ?? row.redirectedToGoogle),
+            resolved: Boolean(row.resolved),
             createdAt: row.created_at ?? row.createdAt ?? new Date().toISOString()
         });
     }

@@ -58,6 +58,7 @@ export class UIManager {
             ratingLabel: document.getElementById('rating-label') || document.getElementById('sentiment-help-label'),
             feedbackSection: document.getElementById('private-feedback-section'),
             feedbackForm: document.getElementById('private-feedback-form'),
+            feedbackQuickTags: document.getElementById('feedback-quick-tags'),
             feedbackComment: document.getElementById('feedback-comment'),
             feedbackContact: document.getElementById('feedback-contact'),
             submitFeedbackBtn: document.getElementById('submit-feedback-btn'),
@@ -83,6 +84,8 @@ export class UIManager {
             adminKpiActive: document.getElementById('admin-kpi-active'),
             adminKpiTrial: document.getElementById('admin-kpi-trial'),
             adminKpiInactive: document.getElementById('admin-kpi-inactive'),
+            adminMrrValue: document.getElementById('admin-mrr-value'),
+            adminBillingHealth: document.getElementById('admin-billing-health'),
             adminSearchInput: document.getElementById('admin-search-input'),
             adminFilterBtns: document.querySelectorAll('.admin-filter-btn'),
             adminClientsList: document.getElementById('admin-clients-list'),
@@ -118,6 +121,8 @@ export class UIManager {
             btnExportSql: document.getElementById('btn-export-sql'),
             btnCloseReport: document.getElementById('btn-close-report'),
             btnCopySql: document.getElementById('btn-copy-sql'),
+            reportComplaintsSummary: document.getElementById('report-complaints-summary'),
+            reportSqlDetails: document.getElementById('report-sql-details'),
             btnMailtoClient: document.getElementById('btn-mailto-client'),
             kpiTotal: document.getElementById('kpi-total'),
             kpiAverage: document.getElementById('kpi-average'),
@@ -180,6 +185,7 @@ export class UIManager {
             mbResRef: document.getElementById('mb-res-ref'),
             mbResAmount: document.getElementById('mb-res-amount'),
             btnCopyMbDetails: document.getElementById('btn-copy-mb-details'),
+            btnShareMbWhatsapp: document.getElementById('btn-share-mb-whatsapp'),
             btnGenerateMbSubmit: document.getElementById('btn-generate-mb-submit')
         };
 
@@ -730,6 +736,37 @@ export class UIManager {
         if (this.elements.adminKpiTrial) this.elements.adminKpiTrial.textContent = String(trialCount);
         if (this.elements.adminKpiInactive) this.elements.adminKpiInactive.textContent = String(inactiveCount);
 
+        // MRR (35 €/mês por estabelecimento ativo) e Saúde de Cobrança
+        const mrr = activeCount * 35;
+        if (this.elements.adminMrrValue) {
+            this.elements.adminMrrValue.textContent = `${mrr.toLocaleString('pt-PT')} € / mês`;
+        }
+        if (this.elements.adminBillingHealth) {
+            let graceCount = 0;
+            let blockedCount = 0;
+            allBusinesses.forEach((b) => {
+                if (typeof b.getSubscriptionInfo !== 'function') return;
+                const info = b.getSubscriptionInfo(5);
+                if (info.state === 'grace') graceCount += 1;
+                if (info.state === 'blocked') blockedCount += 1;
+            });
+
+            const healthEl = this.elements.adminBillingHealth;
+            if (blockedCount > 0) {
+                healthEl.className =
+                    'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800 border border-rose-200 self-start sm:self-auto';
+                healthEl.textContent = `🚫 ${blockedCount} bloqueada(s)${graceCount > 0 ? ` • ${graceCount} em atraso` : ''}`;
+            } else if (graceCount > 0) {
+                healthEl.className =
+                    'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-300 self-start sm:self-auto';
+                healthEl.textContent = `⚠️ ${graceCount} pagamento(s) em atraso`;
+            } else {
+                healthEl.className =
+                    'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-100/80 text-emerald-800 border border-emerald-200/70 self-start sm:self-auto';
+                healthEl.textContent = 'Tudo em dia ✓';
+            }
+        }
+
         const container = this.elements.adminClientsList;
         if (!container) return;
         container.replaceChildren();
@@ -844,6 +881,14 @@ export class UIManager {
                 'px-2.5 py-1.5 rounded-lg text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/60 transition';
             reportBtn.textContent = '📊 Relatório 3D';
 
+            const portalBtn = document.createElement('button');
+            portalBtn.type = 'button';
+            portalBtn.dataset.copyPortal = biz.nif;
+            portalBtn.title = 'Copiar link privado do Portal do Cliente (?portal=NIF)';
+            portalBtn.className =
+                'px-2.5 py-1.5 rounded-lg text-xs font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200/80 transition';
+            portalBtn.textContent = '👤 Portal Cliente';
+
             const mbBtn = document.createElement('button');
             mbBtn.type = 'button';
             mbBtn.dataset.companyNif = biz.nif;
@@ -874,7 +919,7 @@ export class UIManager {
                 'px-2.5 py-1.5 rounded-lg text-xs font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200/60 transition';
             deleteBtn.textContent = '🗑️';
 
-            controls.append(statusSelect, openLink, qrBtn, reportBtn, mbBtn, paidBtn, editBtn, deleteBtn);
+            controls.append(statusSelect, openLink, qrBtn, reportBtn, portalBtn, mbBtn, paidBtn, editBtn, deleteBtn);
             row.append(left, controls, this.#createDotsDropdownElement(dropdownKey, biz));
             container.appendChild(row);
         });
@@ -894,9 +939,12 @@ export class UIManager {
     /**
      * Abre e preenche o Modal de Relatório Mensal 3D com KPIs, críticas e gráficos.
      * @param {Object} report - Dados agregados devolvidos por `ReviewService.getMonthlyReport`.
+     * @param {Object} [options]
+     * @param {boolean} [options.isClientPortal=false] - Se `true`, oculta controlos exclusivos de admin e apresenta como portal autónomo.
      * @returns {void}
      */
-    renderReportModal(report) {
+    renderReportModal(report, options = {}) {
+        const isClientPortal = Boolean(options.isClientPortal);
         const { client } = report;
         this.elements.reportClientLogo.src =
             client.logoUrl ||
@@ -909,7 +957,27 @@ export class UIManager {
         this.elements.kpiPositive.textContent = String(report.positiveCount);
         this.elements.kpiPositiveRate.textContent = `${report.positiveRate}% redirecionadas`;
         this.elements.kpiComplaints.textContent = String(report.complaintsCount);
-        this.elements.reportSqlCode.textContent = report.sqlQuery;
+        if (this.elements.reportSqlCode) {
+            this.elements.reportSqlCode.textContent = report.sqlQuery;
+        }
+
+        // Alternar visibilidade de controlos exclusivos de administrador
+        const adminOnlyControls = [
+            this.elements.btnCloseReport,
+            this.elements.btnSendEmailReport,
+            this.elements.btnMailtoClient,
+            this.elements.reportSqlDetails
+        ];
+        adminOnlyControls.forEach((ctrl) => {
+            if (!ctrl) return;
+            ctrl.classList.toggle('hidden', isClientPortal);
+        });
+
+        // No modo Portal do Cliente, ajustar o modal para ocupar ecrã limpo como dashboard dedicado
+        if (this.elements.reportModal) {
+            this.elements.reportModal.classList.toggle('bg-slate-100', isClientPortal);
+            this.elements.reportModal.classList.toggle('bg-slate-900/60', !isClientPortal);
+        }
 
         this.#renderComplaintsListSafe(report.complaintsList, client?.name);
 
@@ -922,14 +990,20 @@ export class UIManager {
     /**
      * Renderiza a lista de reclamações no modal usando `createElement` e `textContent` (proteção contra XSS).
      * @param {import('../models/Review.js').Review[]} complaints - Lista de reclamações (1-3 estrelas).
+     * @param {string} [clientName='estabelecimento']
      * @returns {void}
      */
     #renderComplaintsListSafe(complaints, clientName = 'estabelecimento') {
         const container = this.elements.complaintsContainer;
+        const summaryEl = this.elements.reportComplaintsSummary;
         if (!container) return;
         container.replaceChildren();
 
         if (!complaints || complaints.length === 0) {
+            if (summaryEl) {
+                summaryEl.classList.add('hidden');
+                summaryEl.textContent = '';
+            }
             const empty = document.createElement('div');
             empty.className = 'p-8 text-center text-xs text-slate-400';
             empty.textContent = 'Nenhuma crítica ou reclamação registada neste período.';
@@ -937,15 +1011,32 @@ export class UIManager {
             return;
         }
 
+        const resolvedCount = complaints.filter((c) => c.resolved).length;
+        const pendingCount = complaints.length - resolvedCount;
+        if (summaryEl) {
+            summaryEl.classList.remove('hidden');
+            if (pendingCount === 0) {
+                summaryEl.className =
+                    'inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200';
+                summaryEl.textContent = `Todas resolvidas ✓ (${resolvedCount})`;
+            } else {
+                summaryEl.className =
+                    'inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200';
+                summaryEl.textContent = `${pendingCount} por resolver • ${resolvedCount} resolvida(s)`;
+            }
+        }
+
         complaints.forEach((item) => {
             const wrapper = document.createElement('div');
-            wrapper.className = 'p-4 hover:bg-slate-50/80 transition space-y-1.5';
+            wrapper.className = item.resolved
+                ? 'p-4 bg-emerald-50/40 hover:bg-emerald-50/70 transition space-y-2'
+                : 'p-4 hover:bg-slate-50/80 transition space-y-2';
 
             const topBar = document.createElement('div');
             topBar.className = 'flex flex-wrap items-center justify-between gap-2';
 
             const leftGroup = document.createElement('div');
-            leftGroup.className = 'flex items-center gap-2';
+            leftGroup.className = 'flex flex-wrap items-center gap-2';
 
             const badge = document.createElement('span');
             const colorClasses =
@@ -969,18 +1060,26 @@ export class UIManager {
 
             leftGroup.append(badge, dateSpan);
 
+            const contactRaw = String(item.customerContact || '').trim();
             const contactSpan = document.createElement('span');
             contactSpan.className = 'text-xs font-mono text-slate-600 bg-slate-100 px-2 py-0.5 rounded';
-            contactSpan.textContent = `Contacto: ${item.customerContact || 'Não indicado'}`;
+            contactSpan.textContent = `Contacto: ${contactRaw || 'Não indicado'}`;
 
             const rightGroup = document.createElement('div');
-            rightGroup.className = 'flex items-center gap-2';
+            rightGroup.className = 'flex flex-wrap items-center gap-1.5';
             rightGroup.appendChild(contactSpan);
 
-            const digitsOnly = String(item.customerContact || '').replace(/\D/g, '');
+            const digitsOnly = contactRaw.replace(/\D/g, '');
+            const businessName = clientName || 'estabelecimento';
             if (digitsOnly.length >= 9) {
                 const cleanPhone = digitsOnly.length === 9 ? `351${digitsOnly}` : digitsOnly;
-                const businessName = clientName || 'estabelecimento';
+                const telBtn = document.createElement('a');
+                telBtn.href = `tel:+${cleanPhone}`;
+                telBtn.className =
+                    'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-slate-900 hover:bg-slate-800 text-white shadow-xs transition';
+                telBtn.textContent = '📞 Ligar';
+                rightGroup.appendChild(telBtn);
+
                 const waText = encodeURIComponent(
                     `Olá! Somos da gerência do ${businessName}. Lemos o seu comentário confidencial e gostaríamos de pedir as mais sinceras desculpas pelo sucedido. Como podemos compensar a sua experiência?`
                 );
@@ -990,14 +1089,39 @@ export class UIManager {
                 waBtn.rel = 'noopener noreferrer';
                 waBtn.className =
                     'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition';
-                waBtn.innerHTML = '<span>💬</span><span>WhatsApp</span>';
+                waBtn.textContent = '💬 WhatsApp';
                 rightGroup.appendChild(waBtn);
+            } else if (contactRaw.includes('@') && contactRaw.includes('.')) {
+                const mailSubject = encodeURIComponent(`Seguimento da sua visita — ${businessName}`);
+                const mailBody = encodeURIComponent(
+                    `Olá,\n\nSomos da gerência do ${businessName}. Lemos o seu comentário confidencial e gostaríamos de pedir desculpa pelo sucedido.\n\nCom os melhores cumprimentos,\nA Gerência`
+                );
+                const mailBtn = document.createElement('a');
+                mailBtn.href = `mailto:${contactRaw}?subject=${mailSubject}&body=${mailBody}`;
+                mailBtn.className =
+                    'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition';
+                mailBtn.textContent = '✉️ E-mail';
+                rightGroup.appendChild(mailBtn);
+            }
+
+            if (item.id) {
+                const resolveBtn = document.createElement('button');
+                resolveBtn.type = 'button';
+                resolveBtn.dataset.toggleResolved = item.id;
+                resolveBtn.dataset.currentResolved = item.resolved ? '1' : '0';
+                resolveBtn.className = item.resolved
+                    ? 'no-print inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-100 hover:bg-emerald-200 text-emerald-800 border border-emerald-200 transition'
+                    : 'no-print inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition';
+                resolveBtn.textContent = item.resolved ? '✅ Resolvida' : '⬜ Marcar Resolvida';
+                rightGroup.appendChild(resolveBtn);
             }
 
             topBar.append(leftGroup, rightGroup);
 
             const commentP = document.createElement('p');
-            commentP.className = 'text-sm text-slate-800 leading-relaxed';
+            commentP.className = item.resolved
+                ? 'text-sm text-slate-500 line-through decoration-emerald-400/70 leading-relaxed'
+                : 'text-sm text-slate-800 leading-relaxed';
             commentP.textContent = `"${item.comment || 'Sem comentário escrito.'}"`;
 
             wrapper.append(topBar, commentP);
@@ -1149,12 +1273,24 @@ export class UIManager {
     /**
      * Mostra o resultado da referência Multibanco gerada e enviada por e-mail.
      * @param {Object} data
+     * @param {string} [businessName='GoReview']
      */
-    showMultibancoResult(data) {
+    showMultibancoResult(data, businessName = 'GoReview') {
         const el = this.elements;
         if (el.mbResEntity) el.mbResEntity.textContent = data.entity || '-';
         if (el.mbResRef) el.mbResRef.textContent = data.reference || '-';
         if (el.mbResAmount) el.mbResAmount.textContent = data.amountFormatted || '-';
+
+        if (el.btnShareMbWhatsapp) {
+            const msg =
+                `Dados de Pagamento Multibanco — ${businessName}\n` +
+                `Entidade: ${data.entity}\n` +
+                `Referência: ${data.reference}\n` +
+                `Valor: ${data.amountFormatted}\n` +
+                `Data Limite: ${data.dueDateStr}\n\n` +
+                `Obrigado pela preferência! Equipa GoReview`;
+            el.btnShareMbWhatsapp.href = `https://wa.me/?text=${encodeURIComponent(msg)}`;
+        }
 
         if (el.mbModeBadge) {
             el.mbModeBadge.textContent = data.isSimulated ? 'Modo Demonstração' : 'Ifthenpay Real';

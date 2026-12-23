@@ -200,7 +200,7 @@ export class ReviewService {
                 const db = this.#supabaseClient.getClient();
                 const queryPromise = db
                     .from('reviews')
-                    .select('id, client_id, rating, comment, contact_info, redirected_to_google, created_at')
+                    .select('*')
                     .eq('client_id', business.id)
                     .order('created_at', { ascending: false });
 
@@ -226,7 +226,14 @@ export class ReviewService {
             }
         }
 
-        let reviews = rawReviews.map((row) => Review.fromDatabase(row));
+        const localResolvedMap = this.#getLocalResolvedMap();
+        let reviews = rawReviews.map((row) => {
+            const rev = Review.fromDatabase(row);
+            if (rev.id && localResolvedMap[rev.id] !== undefined) {
+                rev.resolved = Boolean(localResolvedMap[rev.id]);
+            }
+            return rev;
+        });
         if (monthFilter && monthFilter !== 'all') {
             reviews = reviews.filter((r) => (r.createdAt || '').startsWith(monthFilter));
         }
@@ -266,6 +273,55 @@ export class ReviewService {
             },
             error: null
         };
+    }
+
+    /**
+     * Marca ou desmarca uma crítica privada como "Resolvida" (Supabase + fallback localStorage).
+     * @param {string} reviewId - ID da crítica.
+     * @param {boolean} resolved - Novo estado (`true` = resolvida).
+     * @param {string|null} [businessId=null] - UUID da empresa para invalidar a cache.
+     * @returns {Promise<{ success: boolean }>}
+     */
+    async toggleComplaintResolved(reviewId, resolved, businessId = null) {
+        if (!reviewId) return { success: false };
+
+        const map = this.#getLocalResolvedMap();
+        map[reviewId] = Boolean(resolved);
+        try {
+            localStorage.setItem('goreview_resolved_reviews_v1', JSON.stringify(map));
+        } catch (_) {}
+
+        if (businessId) {
+            ReviewService.#reviewsCache.delete(businessId);
+        }
+
+        if (!this.#supabaseClient.isMockMode() && !this.#supabaseClient.isTemporarilyOffline()) {
+            try {
+                const db = this.#supabaseClient.getClient();
+                await this.#supabaseClient.executeWithTimeout(
+                    db.from('reviews').update({ resolved: Boolean(resolved) }).eq('id', reviewId),
+                    2000
+                );
+            } catch (err) {
+                Logger.warn('ReviewService', 'Estado de resolução guardado localmente (Supabase indisponível/coluna pendente).', err);
+            }
+        }
+
+        return { success: true };
+    }
+
+    /**
+     * Lê o mapa local de estados resolvidos por ID de crítica.
+     * @returns {Record<string, boolean>}
+     */
+    #getLocalResolvedMap() {
+        try {
+            const raw = localStorage.getItem('goreview_resolved_reviews_v1');
+            const parsed = raw ? JSON.parse(raw) : {};
+            return parsed && typeof parsed === 'object' ? parsed : {};
+        } catch (_) {
+            return {};
+        }
     }
 
     /**

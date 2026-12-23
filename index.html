@@ -352,6 +352,23 @@
                     </div>
                 </div>
 
+                <!-- Barra de Receita Mensal Estimada (MRR) & Saúde de Cobrança -->
+                <div class="rounded-2xl border border-emerald-200/80 bg-gradient-to-r from-emerald-50/80 via-white to-slate-50 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div class="flex items-center gap-3">
+                        <span class="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-base flex-shrink-0">💶</span>
+                        <div>
+                            <p class="text-[11px] font-bold uppercase tracking-wider text-emerald-800">Receita Mensal Estimada (MRR)</p>
+                            <div class="flex flex-wrap items-baseline gap-2">
+                                <span id="admin-mrr-value" class="text-lg font-extrabold text-slate-900">0 € / mês</span>
+                                <span class="text-[11px] text-slate-500">35 €/mês por estabelecimento ativo</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="admin-billing-health" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-100/80 text-emerald-800 border border-emerald-200/70 self-start sm:self-auto">
+                        Tudo em dia ✓
+                    </div>
+                </div>
+
                 <!-- Barra de Resumo Diário de Críticas Negativas (Acumulação + Envio às 22:00h) -->
                 <div class="rounded-2xl border border-amber-200/90 bg-amber-50/70 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div class="flex items-start sm:items-center gap-3">
@@ -589,6 +606,20 @@
                     </div>
 
                     <form id="private-feedback-form" class="space-y-4" novalidate>
+                        <!-- Etiquetas Rápidas de Motivo -->
+                        <div>
+                            <p class="block text-xs font-semibold text-slate-700 mb-1.5">
+                                O que podemos melhorar? <span class="text-slate-400 font-normal">(toque para selecionar)</span>
+                            </p>
+                            <div id="feedback-quick-tags" class="flex flex-wrap gap-1.5">
+                                <button type="button" data-quick-tag="Tempo de espera" class="quick-tag-btn px-2.5 py-1 rounded-full text-[11px] font-semibold border border-slate-200 bg-slate-50 text-slate-700 hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-700 transition">⏱️ Tempo de espera</button>
+                                <button type="button" data-quick-tag="Atendimento" class="quick-tag-btn px-2.5 py-1 rounded-full text-[11px] font-semibold border border-slate-200 bg-slate-50 text-slate-700 hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-700 transition">🤝 Atendimento</button>
+                                <button type="button" data-quick-tag="Qualidade / Produto" class="quick-tag-btn px-2.5 py-1 rounded-full text-[11px] font-semibold border border-slate-200 bg-slate-50 text-slate-700 hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-700 transition">🍽️ Qualidade</button>
+                                <button type="button" data-quick-tag="Limpeza / Espaço" class="quick-tag-btn px-2.5 py-1 rounded-full text-[11px] font-semibold border border-slate-200 bg-slate-50 text-slate-700 hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-700 transition">✨ Limpeza / Espaço</button>
+                                <button type="button" data-quick-tag="Preço / Conta" class="quick-tag-btn px-2.5 py-1 rounded-full text-[11px] font-semibold border border-slate-200 bg-slate-50 text-slate-700 hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-700 transition">💶 Preço / Conta</button>
+                            </div>
+                        </div>
+
                         <div>
                             <label for="feedback-comment" class="block text-xs font-semibold text-slate-700 mb-1.5">
                                 Descreva a sua reclamação ou o que correu menos bem <span class="text-rose-500">*</span>
@@ -1026,7 +1057,10 @@
                 <div class="rounded-2xl border border-slate-200 overflow-hidden bg-white">
                     <div class="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
                         <div>
-                            <h3 class="text-sm font-bold text-slate-900">Críticas e Feedbacks Recebidos (Caixa de Reclamações)</h3>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <h3 class="text-sm font-bold text-slate-900">Críticas e Feedbacks Recebidos (Caixa de Reclamações)</h3>
+                                <span id="report-complaints-summary" class="hidden inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold"></span>
+                            </div>
                             <p class="text-xs text-slate-500">Mensagens privadas enviadas por clientes com classificação de 1 a 3 estrelas</p>
                         </div>
                         <button
@@ -1043,7 +1077,7 @@
                 </div>
 
                 <!-- 4. Consulta SQL Geradora do Relatório -->
-                <details class="no-print group rounded-2xl border border-slate-200 bg-slate-900 text-slate-100 overflow-hidden">
+                <details id="report-sql-details" class="no-print group rounded-2xl border border-slate-200 bg-slate-900 text-slate-100 overflow-hidden">
                     <summary class="cursor-pointer px-5 py-3 text-xs font-semibold flex items-center justify-between hover:bg-slate-800 transition">
                         <span class="flex items-center gap-2">
                             <span>🗄️</span>
@@ -1421,13 +1455,25 @@
                             <p id="mb-res-amount" class="text-sm font-mono font-bold text-emerald-700">-</p>
                         </div>
                     </div>
-                    <button
-                        type="button"
-                        id="btn-copy-mb-details"
-                        class="w-full py-2 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-100 text-indigo-800 text-xs font-semibold transition"
-                    >
-                        📋 Copiar Dados Multibanco (WhatsApp / SMS)
-                    </button>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <button
+                            type="button"
+                            id="btn-copy-mb-details"
+                            class="w-full py-2 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-100 text-indigo-800 text-xs font-semibold transition"
+                        >
+                            📋 Copiar Dados
+                        </button>
+                        <a
+                            id="btn-share-mb-whatsapp"
+                            href="#"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            class="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition"
+                        >
+                            <span>💬</span>
+                            <span>Enviar por WhatsApp</span>
+                        </a>
+                    </div>
                 </div>
 
                 <button

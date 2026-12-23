@@ -43,6 +43,30 @@ export class Router {
     }
 
     /**
+     * Extrai e limpa o parâmetro `?portal=` para o Portal Privado do Cliente.
+     * @returns {string|null} O NIF/slug limpo ou `null` se não estiver presente.
+     */
+    getPortalNif() {
+        const rawPortal = this.#searchParams.get('portal');
+        if (!rawPortal) {
+            return null;
+        }
+        const cleaned = rawPortal.trim().replace(/\s+/g, '');
+        Logger.info('Router', `Parâmetro de portal extraído da URL: "${cleaned}"`);
+        return cleaned || null;
+    }
+
+    /**
+     * Constrói o link completo para o Portal Privado do Cliente (`?portal=<nif>`).
+     * @param {string} nif - NIF do estabelecimento.
+     * @returns {string}
+     */
+    buildPortalUrl(nif) {
+        const cleanNif = String(nif || '').trim();
+        return `${this.getBaseUrl()}?portal=${encodeURIComponent(cleanNif)}`;
+    }
+
+    /**
      * Devolve o endereço base da aplicação (sem query string).
      * @returns {string}
      */

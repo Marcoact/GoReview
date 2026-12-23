@@ -61,6 +61,10 @@ export class App {
     #activeMbBusiness = null;
     /** @type {Object|null} */
     #lastMbResult = null;
+    /** @type {Set<string>} */
+    #selectedFeedbackTags = new Set();
+    /** @type {boolean} */
+    #isClientPortalMode = false;
 
     /**
      * @param {Object} dependencies - Dependências injetadas.
@@ -103,6 +107,23 @@ export class App {
                     this.#ui.showView('login');
                     setTimeout(() => this.#ui.elements.loginUsername?.focus(), 50);
                 }
+                return;
+            }
+
+            // Rota 1.5: Portal Privado do Cliente (?portal=NIF) — Dashboard dedicado sem acesso ao Admin
+            const portalNif = this.#router.getPortalNif();
+            if (portalNif) {
+                const { business, error } = await this.#businessService.getByNif(portalNif);
+                if (error || !business) {
+                    Logger.warn('App', `Portal do cliente indisponível para "${portalNif}": ${error}`);
+                    this.#ui.showError(error || 'Portal não encontrado ou subscrição suspensa.');
+                    return;
+                }
+                this.#isClientPortalMode = true;
+                this.#currentBusiness = business;
+                document.title = `Portal ${business.name} | GoReview`;
+                this.#ui.showView('main');
+                await this.#openReportModal(business, UIManager.getCurrentMonthKey(), { isClientPortal: true });
                 return;
             }
 
@@ -284,24 +305,54 @@ export class App {
      * @returns {void}
      */
     #bindPrivateFeedbackFormListener() {
-        const { feedbackForm, feedbackComment, feedbackContact } = this.#ui.elements;
+        const { feedbackForm, feedbackQuickTags, feedbackComment, feedbackContact } = this.#ui.elements;
         if (!feedbackForm) return;
+
+        // Seleção rápida de motivos (chips clicáveis)
+        if (feedbackQuickTags && !feedbackQuickTags.dataset.bound) {
+            feedbackQuickTags.dataset.bound = '1';
+            feedbackQuickTags.addEventListener('click', (event) => {
+                const tagBtn = event.target.closest('[data-quick-tag]');
+                if (!tagBtn) return;
+                const tag = tagBtn.getAttribute('data-quick-tag');
+                if (!tag) return;
+
+                if (this.#selectedFeedbackTags.has(tag)) {
+                    this.#selectedFeedbackTags.delete(tag);
+                    tagBtn.classList.remove('border-indigo-500', 'bg-indigo-50', 'text-indigo-700', 'ring-1', 'ring-indigo-300');
+                    tagBtn.classList.add('border-slate-200', 'bg-slate-50', 'text-slate-700');
+                } else {
+                    this.#selectedFeedbackTags.add(tag);
+                    tagBtn.classList.remove('border-slate-200', 'bg-slate-50', 'text-slate-700');
+                    tagBtn.classList.add('border-indigo-500', 'bg-indigo-50', 'text-indigo-700', 'ring-1', 'ring-indigo-300');
+                }
+                this.#ui.setFeedbackFormError(null);
+            });
+        }
 
         feedbackForm.addEventListener('submit', async (event) => {
             event.preventDefault();
             if (this.#isSubmitting || !this.#currentBusiness) return;
 
             try {
-                const sanitizedComment = ValidatorService.sanitizeText(feedbackComment.value, 1000);
+                const rawTyped = ValidatorService.sanitizeText(feedbackComment.value, 900);
                 const sanitizedContact = ValidatorService.sanitizeText(feedbackContact.value, 160);
+                const selectedTags = Array.from(this.#selectedFeedbackTags);
 
-                if (!sanitizedComment) {
+                if (rawTyped.length < 3 && selectedTags.length === 0) {
                     this.#ui.setFeedbackFormError(
-                        'Por favor, descreva a sua reclamação ou sugestão para que a gerência possa analisar.'
+                        'Por favor, selecione pelo menos um motivo ou descreva o que correu menos bem.'
                     );
                     feedbackComment.focus();
                     return;
                 }
+
+                const combinedComment =
+                    selectedTags.length > 0
+                        ? rawTyped
+                            ? `[Motivos: ${selectedTags.join(', ')}] ${rawTyped}`
+                            : `Motivos selecionados: ${selectedTags.join(', ')}`
+                        : rawTyped;
 
                 this.#isSubmitting = true;
                 this.#ui.setFeedbackFormError(null);
@@ -310,7 +361,7 @@ export class App {
                 const complaintModel = new Review({
                     businessId: this.#currentBusiness.id,
                     rating: this.#selectedRating,
-                    comment: sanitizedComment,
+                    comment: combinedComment,
                     customerContact: sanitizedContact || null,
                     redirectedToGoogle: false
                 });
@@ -330,11 +381,20 @@ export class App {
                 this.#emailService.queueComplaintForDailyDigest({
                     business: this.#currentBusiness,
                     rating: this.#selectedRating,
-                    comment: sanitizedComment,
+                    comment: combinedComment,
                     customerContact: sanitizedContact || null
                 }).catch((queueErr) => {
                     Logger.warn('App', 'Erro ao acumular crítica para o resumo diário:', queueErr);
                 });
+
+                // Limpar tags selecionadas após submissão
+                this.#selectedFeedbackTags.clear();
+                if (feedbackQuickTags) {
+                    feedbackQuickTags.querySelectorAll('[data-quick-tag]').forEach((btn) => {
+                        btn.classList.remove('border-indigo-500', 'bg-indigo-50', 'text-indigo-700', 'ring-1', 'ring-indigo-300');
+                        btn.classList.add('border-slate-200', 'bg-slate-50', 'text-slate-700');
+                    });
+                }
 
                 this.#ui.showView('thankYou');
             } catch (error) {
@@ -409,18 +469,47 @@ export class App {
         if (el.reportMonthSelect) {
             el.reportMonthSelect.addEventListener('change', async () => {
                 if (this.#reportBusiness) {
-                    await this.#openReportModal(this.#reportBusiness, el.reportMonthSelect.value);
+                    await this.#openReportModal(this.#reportBusiness, el.reportMonthSelect.value, {
+                        isClientPortal: this.#isClientPortalMode
+                    });
                 }
             });
         }
 
         if (el.btnCloseReport) {
-            el.btnCloseReport.addEventListener('click', () => el.reportModal.classList.add('hidden'));
+            el.btnCloseReport.addEventListener('click', () => {
+                if (!this.#isClientPortalMode) el.reportModal.classList.add('hidden');
+            });
         }
 
         if (el.reportModal) {
             el.reportModal.addEventListener('click', (e) => {
-                if (e.target === el.reportModal) el.reportModal.classList.add('hidden');
+                if (e.target === el.reportModal && !this.#isClientPortalMode) {
+                    el.reportModal.classList.add('hidden');
+                }
+            });
+        }
+
+        if (el.complaintsContainer) {
+            el.complaintsContainer.addEventListener('click', async (e) => {
+                const toggleBtn = e.target.closest('[data-toggle-resolved]');
+                if (!toggleBtn || !this.#reportBusiness) return;
+                const reviewId = toggleBtn.getAttribute('data-toggle-resolved');
+                const currentlyResolved = toggleBtn.getAttribute('data-current-resolved') === '1';
+                toggleBtn.disabled = true;
+
+                await this.#reviewService.toggleComplaintResolved(
+                    reviewId,
+                    !currentlyResolved,
+                    this.#reportBusiness.id
+                );
+
+                const currentMonth = el.reportMonthSelect
+                    ? el.reportMonthSelect.value
+                    : UIManager.getCurrentMonthKey();
+                await this.#openReportModal(this.#reportBusiness, currentMonth, {
+                    isClientPortal: this.#isClientPortalMode
+                });
             });
         }
 
@@ -543,12 +632,12 @@ export class App {
      * @param {string} [monthFilter]
      * @returns {Promise<void>}
      */
-    async #openReportModal(business, monthFilter = UIManager.getCurrentMonthKey()) {
+    async #openReportModal(business, monthFilter = UIManager.getCurrentMonthKey(), options = {}) {
         this.#reportBusiness = business;
         const { report } = await this.#reviewService.getMonthlyReport(business, monthFilter);
         if (!report) return;
         this.#currentReportData = report;
-        this.#ui.renderReportModal(report);
+        this.#ui.renderReportModal(report, options);
     }
 
     /**
@@ -728,6 +817,23 @@ export class App {
                     return;
                 }
 
+                const portalBtn = e.target.closest('[data-copy-portal]');
+                if (portalBtn) {
+                    const nif = portalBtn.getAttribute('data-copy-portal');
+                    const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+                    const baseOrigin = isLocal ? 'https://goreview-review.netlify.app' : window.location.origin;
+                    const portalUrl = `${baseOrigin}/?portal=${encodeURIComponent(nif)}`;
+                    const copied = await this.#emailService.copyToClipboard(portalUrl);
+                    if (copied) {
+                        const orig = portalBtn.textContent;
+                        portalBtn.textContent = 'Portal Copiado! ✓';
+                        setTimeout(() => {
+                            portalBtn.textContent = orig;
+                        }, 2000);
+                    }
+                    return;
+                }
+
                 const mbBtn = e.target.closest('[data-mb-action="open"]');
                 if (mbBtn) {
                     const nif = mbBtn.getAttribute('data-company-nif');
@@ -828,7 +934,7 @@ export class App {
                         this.#ui.setMultibancoError(res.error || 'Não foi possível gerar ou enviar a referência Multibanco.');
                     } else {
                         this.#lastMbResult = res;
-                        this.#ui.showMultibancoResult(res);
+                        this.#ui.showMultibancoResult(res, this.#activeMbBusiness?.name);
                     }
                 } catch (err) {
                     this.#ui.setMultibancoError(err.message || 'Erro inesperado ao processar Multibanco.');
